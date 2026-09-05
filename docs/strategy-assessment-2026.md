@@ -4,6 +4,8 @@ This is a research and discussion document, not an implemented forecasting syste
 
 My recommendation is to combine league-specific value over replacement (VOR), numerical projection ensembles, opportunity-based updates, and constrained roster decisions. Draft structures should emerge from prices and league rules. Add betting markets as a measured forecasting input and news as timestamped evidence of changing availability or role. Start with scheduled data collection and a small set of reproducible tools usable from an assistant session; expand orchestration only after the decision process works.
 
+The follow-up [opponent-aware strategy assessment](opponent-aware-strategy.md) develops live draft adaptation, position runs, waiver/trade markets, strategic denial, and a possible secondary objective of beating a particular rival.
+
 **What the existing project gives us.** The repository contains a small Rust library and CLI built around Polars, with nflverse play-by-play and weekly roster download recipes. It calculates player/game aggregates, filters custom week windows, and supports PPR, half-PPR, non-PPR, and a hard-coded bonus configuration. There is also a DynastyProcess ECR download recipe, but no integrated valuation layer. No historical data files are present in this checkout. VOR, forecasts, live news, betting odds, league state, waivers, trades, and a backtesting harness are not implemented.
 
 Static inspection identified several prerequisites for trusting historical scores:
