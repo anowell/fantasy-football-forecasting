@@ -5,6 +5,9 @@
 
 This is mostly an attempt at having an unfair advantage in a FF league with my bro.
 
+The [2026 strategy assessment](docs/strategy-assessment-2026.md) evaluates draft and
+in-season strategies, league-size and scoring effects, data sources, and automation.
+
 It's very exploratory/experimental currently. Some ideas that might get implemented:
 
 - [x] Reliably calculate fantasy points using most widely-supported scoring systems
