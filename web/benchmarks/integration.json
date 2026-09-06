@@ -1,0 +1,55 @@
+{
+  "timestamp": "2026-09-06T09:10:43.353Z",
+  "api": [
+    {
+      "endpoint": "/api/snapshot",
+      "p50_ms": 3.038166000000274,
+      "p95_ms": 8.434583000000202,
+      "bytes": 18313,
+      "samples_ms": [
+        2.9101250000003347,
+        2.9287920000006125,
+        2.967500000000655,
+        2.989540999999008,
+        3.0259170000008453,
+        3.038166000000274,
+        3.121999999999389,
+        3.2038339999999152,
+        3.403874999999971,
+        8.434583000000202
+      ]
+    },
+    {
+      "endpoint": "/api/analysis/board?team=brc&season=2026&week=1&as_of=1788685843",
+      "p50_ms": 4.701917000000321,
+      "p95_ms": 4.9407910000009,
+      "bytes": 115553,
+      "samples_ms": [
+        4.577499999999418,
+        4.588875000001281,
+        4.599790999998731,
+        4.657583000000159,
+        4.694999999999709,
+        4.701917000000321,
+        4.76549999999952,
+        4.795625000000655,
+        4.863290999999663,
+        4.9407910000009
+      ]
+    }
+  ],
+  "api_rss_bytes": 99057664,
+  "fixture": "Synthetic demo; real release Rust API over loopback; Svelte development server",
+  "store": "/tmp/fff-browser-integration-20260906-1.json",
+  "checks": [
+    "browser draft visible in CLI export",
+    "browser lineup slot visible in CLI export",
+    "CLI drop reflected by browser poll",
+    "CLI add reflected by browser poll",
+    "settings configure persisted",
+    "player and sourced projection imported",
+    "analysis/waiver/trade routes loaded"
+  ],
+  "page_errors": [],
+  "final_revision": 15
+}

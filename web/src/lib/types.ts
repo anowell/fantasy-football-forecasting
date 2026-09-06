@@ -1,0 +1,116 @@
+export interface Team {
+  id: string;
+  name: string;
+}
+export interface Player {
+  id: string;
+  name: string;
+  nfl_team: string;
+  number: number | null;
+  position: string;
+  bye_week: number | null;
+  status: string;
+}
+export interface Slot {
+  id: string;
+  positions: string[];
+}
+export interface LeagueConfig {
+  name: string;
+  season: number;
+  teams: Team[];
+  my_team: string | null;
+  starters: Slot[];
+  bench_slots: number;
+  scoring: Record<string, number>;
+  strategies: string[];
+  draft_order: string[];
+  snake: boolean;
+  roster_locked: boolean;
+  draft_locked: boolean;
+  position_limits: Record<string, number>;
+  rival_team: string | null;
+}
+export interface Evidence {
+  player_id: string;
+  season: number;
+  week: number;
+  kind: 'projection' | 'actual';
+  source: string;
+  known_at: number;
+  effective_at: number;
+  points: number | null;
+  stats: Record<string, number> | null;
+  opportunity: number | null;
+}
+export interface RosterEntry {
+  player_id: string;
+  team_id: string;
+  slot: string | null;
+  acquired_at: number;
+  source: string;
+  draft_pick: number | null;
+}
+export interface DraftPick {
+  pick: number;
+  player_id: string;
+  team_id: string;
+}
+export interface LeagueState {
+  revision: number;
+  config: LeagueConfig;
+  players: Record<string, Player>;
+  evidence: Evidence[];
+  rosters: RosterEntry[];
+  draft: DraftPick[];
+}
+export type Action =
+  | { action: 'batch'; actions: Action[] }
+  | { action: 'configure'; config: LeagueConfig }
+  | { action: 'import'; players: Player[]; evidence: Evidence[] }
+  | { action: 'create_team'; id: string; name: string }
+  | { action: 'remove_team'; team: string }
+  | { action: 'add'; team: string; player: string; slot: string | null; source: string }
+  | { action: 'drop'; team: string; player: string }
+  | { action: 'set_slot'; team: string; player: string; slot: string | null }
+  | { action: 'trade'; transfers: Transfer[] }
+  | { action: 'draft'; team: string; player: string; pick: number | null }
+  | { action: 'correct_pick'; pick: number; team: string; player: string }
+  | { action: 'remove_pick'; pick: number };
+export interface Transfer {
+  player: string;
+  from: string;
+  to: string;
+}
+export interface CommandRequest {
+  id: string;
+  expected_revision: number | null;
+  effective_at: number;
+  source: string;
+  reason: string | null;
+  action: Action;
+}
+export interface LeagueEvent {
+  revision: number;
+  id: string;
+  recorded_at: number;
+  effective_at: number;
+  source: string;
+  reason: string | null;
+  action: Action;
+  summary?: string;
+  player_count?: number;
+  evidence_count?: number;
+}
+export interface Strategy {
+  id: string;
+  version: string;
+  label: string;
+  unit: string;
+  higher_is_better: boolean;
+}
+export interface Query {
+  season: number;
+  week: number | null;
+  as_of: number;
+}

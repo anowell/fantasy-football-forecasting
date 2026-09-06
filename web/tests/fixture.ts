@@ -1,0 +1,224 @@
+import type { Page } from '@playwright/test';
+import { optimistic } from '../src/lib/league';
+import type { LeagueState, CommandRequest } from '../src/lib/types';
+export const players = [
+  {
+    id: 'allen',
+    name: 'Josh Allen',
+    nfl_team: 'BUF',
+    number: 17,
+    position: 'QB',
+    bye_week: 7,
+    status: 'active',
+  },
+  {
+    id: 'maye',
+    name: 'Drake Maye',
+    nfl_team: 'NE',
+    number: 10,
+    position: 'QB',
+    bye_week: 14,
+    status: 'active',
+  },
+  {
+    id: 'walker',
+    name: 'Kenneth Walker',
+    nfl_team: 'SEA',
+    number: 9,
+    position: 'RB',
+    bye_week: 8,
+    status: 'active',
+  },
+  {
+    id: 'chase',
+    name: 'JaMarr Chase',
+    nfl_team: 'CIN',
+    number: 1,
+    position: 'WR',
+    bye_week: 10,
+    status: 'active',
+  },
+];
+export const fixture = (): LeagueState => ({
+  revision: 0,
+  config: {
+    name: 'Sunday rivals · synthetic test',
+    season: 2026,
+    teams: [
+      { id: 'brc', name: 'Brew Crew' },
+      { id: 'fox', name: 'Foxes' },
+      { id: 'owl', name: 'Night Owls' },
+      { id: 'ram', name: 'Rams' },
+    ],
+    my_team: 'brc',
+    starters: [
+      { id: 'qb', positions: ['QB'] },
+      { id: 'flex', positions: ['RB', 'WR', 'TE'] },
+    ],
+    bench_slots: 4,
+    scoring: { receptions: 1, passing_yards: 0.04, passing_tds: 4 },
+    strategies: ['projected', 'vor'],
+    draft_order: ['brc', 'fox', 'owl', 'ram'],
+    snake: true,
+    roster_locked: true,
+    draft_locked: true,
+    position_limits: {},
+    rival_team: null,
+  },
+  players: Object.fromEntries(players.map((p) => [p.id, p])),
+  evidence: [],
+  rosters: [],
+  draft: [],
+});
+export async function mock(page: Page, initial = fixture()) {
+  let snapshot = initial;
+  let offline = false;
+  const commands: CommandRequest[] = [];
+  const strategies = [
+    {
+      id: 'projected',
+      version: '1',
+      label: 'Projected points',
+      unit: 'points',
+      higher_is_better: true,
+    },
+    {
+      id: 'vor',
+      version: '1',
+      label: 'Value over replacement',
+      unit: 'points',
+      higher_is_better: true,
+    },
+  ];
+  const meta = () => ({
+    as_of: 1788652800,
+    revision: snapshot.revision,
+    season: 2026,
+    week: 1,
+    evidence_count: 8,
+    latest_known_at: 1788652000,
+    warnings: [],
+  });
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url()),
+      path = url.pathname;
+    if (path === '/api/snapshot') return route.fulfill({ json: snapshot });
+    if (path === '/api/strategies') return route.fulfill({ json: strategies });
+    if (path === '/api/events')
+      return route.fulfill({
+        json: commands.map((c, i) => ({ ...c, revision: i + 1, recorded_at: c.effective_at })),
+      });
+    if (path === '/api/commands') {
+      if (offline) return route.abort();
+      const c = route.request().postDataJSON() as CommandRequest;
+      commands.push(c);
+      snapshot = optimistic(snapshot, c);
+      snapshot.revision++;
+      return route.fulfill({ json: snapshot });
+    }
+    if (path === '/api/analysis/board')
+      return route.fulfill({
+        json: {
+          team_id: 'brc',
+          strategies,
+          players: Object.values(snapshot.players).map((player, i) => ({
+            player,
+            owner: null,
+            pick: null,
+            projected_points: 30 - i * 4,
+            recent_points: 20,
+            scores: strategies.map((s) => ({
+              strategy: s.id,
+              value: 30 - i * 4,
+              explanation: 'Synthetic projection for UI test',
+            })),
+          })),
+          meta: meta(),
+        },
+      });
+    if (path === '/api/analysis/team') {
+      const team = url.searchParams.get('team');
+      return route.fulfill({
+        json: {
+          team_id: team,
+          players: snapshot.rosters
+            .filter((r) => r.team_id === team)
+            .map((r) => ({
+              player: snapshot.players[r.player_id],
+              team_id: team,
+              source: r.source,
+              acquired_at: r.acquired_at,
+              draft_pick: r.draft_pick,
+              projected_points: 25,
+              actual_points: null,
+              recent_points: 20,
+              recent_minus_projection: -5,
+              opportunity_change: null,
+              weeks: [],
+              signals: [],
+              meta: meta(),
+            })),
+          lineups: [],
+          projected_starting_points: 25,
+          projected_roster_points: 30,
+          actual_roster_points: null,
+          position_points: { QB: 25 },
+          signals: [],
+          meta: meta(),
+        },
+      });
+    }
+    if (path === '/api/analysis/waivers')
+      return route.fulfill({
+        json: [
+          {
+            strategy_gains: [{ strategy: 'projected', value: 2, explanation: 'Fixture' }],
+            team_id: 'brc',
+            add: 'maye',
+            drop: 'allen',
+            projected_gain: 2,
+            before_points: 20,
+            after_points: 22,
+            explanation: 'Improves feasible starters',
+          },
+        ],
+      });
+    if (path === '/api/analysis/trade')
+      return route.fulfill({
+        json: {
+          transfers: route.request().postDataJSON().transfers,
+          teams: [
+            {
+              strategy_gains: [{ strategy: 'projected', value: 2, explanation: 'Fixture' }],
+              team_id: 'brc',
+              before_points: 20,
+              after_points: 22,
+              projected_gain: 2,
+              recent_points_change: -1,
+              required_drops: [],
+            },
+            {
+              strategy_gains: [{ strategy: 'projected', value: -2, explanation: 'Fixture' }],
+              team_id: 'fox',
+              before_points: 22,
+              after_points: 20,
+              projected_gain: -2,
+              recent_points_change: 1,
+              required_drops: [],
+            },
+          ],
+          warnings: ['Trade acceptance is unknown.'],
+        },
+      });
+    return route.fulfill({ json: [] });
+  });
+  return {
+    commands,
+    get snapshot() {
+      return snapshot;
+    },
+    set offline(value: boolean) {
+      offline = value;
+    },
+  };
+}
