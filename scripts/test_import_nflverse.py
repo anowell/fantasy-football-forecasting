@@ -1,5 +1,13 @@
+import contextlib
+import csv
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
 import unittest
-from import_nflverse import stat_line
+from unittest.mock import patch
+from import_nflverse import main, stat_line
 
 
 class StatNormalization(unittest.TestCase):
@@ -31,6 +39,41 @@ class StatNormalization(unittest.TestCase):
     def test_nonfinite_source_values_fail(self):
         with self.assertRaises(ValueError):
             stat_line({"passing_yards": "NaN"})
+
+
+class RosterNormalization(unittest.TestCase):
+    def test_defenses_use_latest_team_rows_once_without_inventing_scores(self):
+        buffer = io.StringIO()
+        columns = ["gsis_id", "week", "full_name", "jersey_number", "position", "team", "status"]
+        writer = csv.DictWriter(buffer, fieldnames=columns)
+        writer.writeheader()
+        for identity, week, position, team in [("old", 1, "RB", "NYJ"),
+                                                ("rb", 2, "RB", "BUF"),
+                                                ("wr", 2, "WR", "BUF"),
+                                                ("dt", 2, "DT", "SEA")]:
+            writer.writerow(dict(zip(columns, [identity, week, identity, 1, position, team, "ACT"])))
+        content = buffer.getvalue().encode()
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            (cache / "rosters.csv").write_bytes(content)
+            (cache / "rosters-2026.json").write_text(json.dumps({
+                "file": "rosters.csv", "sha256": hashlib.sha256(content).hexdigest(), "retrieved_at": 42}))
+            output = cache / "normalized.json"
+            args = ["import_nflverse.py", "--roster-year", "2026", "--offline",
+                    "--cache", str(cache), "--output", str(output)]
+            with patch("sys.argv", args), contextlib.redirect_stdout(io.StringIO()):
+                main()
+            result = json.loads(output.read_text())
+            players = {player["id"]: player for player in result["players"]}
+            self.assertEqual(set(players), {"rb", "wr", "nfl-dst-buf", "nfl-dst-sea"})
+            self.assertEqual(result["evidence"], [])
+            self.assertEqual(players["nfl-dst-buf"], {
+                "id": "nfl-dst-buf", "name": "BUF Defense / Special Teams", "nfl_team": "BUF",
+                "position": "DST", "number": None, "bye_week": None, "status": "active"})
+            self.assertEqual(players["nfl-dst-sea"]["position"], "DST")
+            manifest = json.loads(output.with_suffix(".manifest.json").read_text())
+            self.assertEqual(manifest["team_defenses"], 2)
+            self.assertEqual(manifest["importer"], "nflverse-weekly-v2")
 
 
 if __name__ == "__main__":

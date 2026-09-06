@@ -68,6 +68,14 @@ def stat_line(row):
     return stats
 
 
+def defense_players(rows, latest_week):
+    teams = sorted({row["team"].strip().upper() for row in rows
+                    if int(number(row, "week")) == latest_week and row.get("team", "").strip() not in ("", "NA")})
+    return [{"id": f"nfl-dst-{team.lower()}", "name": f"{team} Defense / Special Teams",
+             "nfl_team": team, "position": "DST", "number": None, "bye_week": None, "status": "active"}
+            for team in teams]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Prepare timestamped nflverse player/stat JSON for fff data import; retain hashed raw CSV snapshots.")
     parser.add_argument("--roster-year", type=int, required=True)
@@ -109,7 +117,7 @@ def main():
                                    "additional_lost_fumbles": number(row, "fumbles_lost_total") - sum(number(row, k) for k in ["sack_fumbles_lost", "rushing_fumbles_lost", "receiving_fumbles_lost"]),
                                    "fumble_recovery_tds": number(row, "fumble_recovery_tds")})
     rows, manifest = source(args.cache, f"rosters-{args.roster_year}", f"{BASE}/weekly_rosters/roster_weekly_{args.roster_year}.csv", args.offline)
-    if not rows or not {"gsis_id", "week", "full_name", "jersey_number", "position"}.issubset(rows[0]):
+    if not rows or not {"gsis_id", "week", "full_name", "jersey_number", "position", "team"}.issubset(rows[0]):
         raise ValueError("nflverse roster schema changed or dataset is empty")
     manifests.append(manifest)
     latest_week = max(int(number(row, "week")) for row in rows)
@@ -121,15 +129,18 @@ def main():
                              "number": int(number(row, "jersey_number")) if row["jersey_number"] else None,
                              "position": row["position"], "bye_week": None,
                              "status": {"ACT": "active", "RES": "reserve", "INA": "inactive"}.get(row["status"], row["status"] or "unknown")}
+    defenses = defense_players(rows, latest_week)
+    players.update((player["id"], player) for player in defenses)
     output = {"players": sorted(players.values(), key=lambda player: player["id"]), "evidence": evidence}
     args.output.write_text(json.dumps(output, separators=(",", ":"), allow_nan=False) + "\n")
     args.output.with_suffix(".reference.json").write_text(json.dumps(references, separators=(",", ":")) + "\n")
-    report = {"schema_version": 1, "importer": "nflverse-weekly-v1", "sources": manifests, "players": len(players), "evidence": len(evidence),
+    report = {"schema_version": 1, "importer": "nflverse-weekly-v2", "sources": manifests, "players": len(players), "team_defenses": len(defenses), "evidence": len(evidence),
               "output_sha256": hashlib.sha256(args.output.read_bytes()).hexdigest(), "elapsed_ms": (time.perf_counter() - started) * 1000,
               "notes": ["Actuals retrieved now are outcome labels, not evidence available at historical decision deadlines.",
                         "effective_at is conservatively retrieval time; this adapter does not reconstruct game finalization timestamps.",
                         "Only latest roster week supplies current shorthand. Historical-only identities have no current NFL team/number.",
                         "Roster active status is not an injury clearance; import a timestamped update for injury evidence.",
+                        "D/ST identities use unique NFL teams in the latest roster week; no team-defense points or evidence are fabricated.",
                         "Long-TD bonus counts are unavailable; scoring becomes unavailable if those weights are enabled.",
                         "No numeric forecasts are fabricated from ranks or historical scores. Import your projection sources separately."]}
     args.output.with_suffix(".manifest.json").write_text(json.dumps(report, indent=2) + "\n")
