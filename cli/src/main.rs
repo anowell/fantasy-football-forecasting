@@ -1,212 +1,289 @@
+use clap::{Args as ClapArgs, Parser, Subcommand};
+use fff::{Action, Evidence, Player};
+use fff_cli::{emit, read_json, AnalysisParams, Common};
+use serde::Deserialize;
 use std::path::PathBuf;
 
-use anyhow::{bail, Result};
-use clap::{Parser, ValueEnum};
-use fff::{
-    pbp::{PbpDf, PbpFilter},
-    roster::{RosterDf, RosterFilter},
-    scoring::Scoring,
-    Position,
-};
-use itertools::Itertools;
-use log::LevelFilter;
-use parse_display::Display;
-use polars::prelude::*;
-use simplelog::{ColorChoice, ConfigBuilder, TermLogger, TerminalMode};
-
-fn crazy_shawn_scoring() -> Scoring {
-    let mut scoring = Scoring::ppr();
-    scoring.passing_300yd_bonus = 1.0;
-    scoring.passing_400yd_bonus = 1.0;
-    scoring.passing_td_50yd_bonus = 1.0;
-    scoring.rushing_100yd_bonus = 1.0;
-    scoring.rushing_200yd_bonus = 1.0;
-    scoring.rushing_td_50yd_bonus = 1.0;
-    scoring.receiving_100yd_bonus = 1.0;
-    scoring.receiving_200yd_bonus = 1.0;
-    scoring.receiving_td_50yd_bonus = 1.0;
-    scoring.fg_made_40yd_bonus = 1.0;
-    scoring.fg_made_50yd_bonus = 1.0;
-    scoring
-}
-
-#[derive(Parser, Debug)]
-#[command(author, version, about)]
+#[derive(Parser)]
+#[command(
+    name = "fff",
+    about = "Fantasy football evidence, analysis, and league configuration"
+)]
 struct Args {
-    #[arg(short, long, action = clap::ArgAction::Count)]
-    verbose: u8,
-
-    /// Loads data for a given year
-    #[arg(short = 'y', long = "year", default_value_t = 2023)]
-    year: u16,
-
-    /// Filter by team
-    #[arg(short = 't', long = "team")]
-    team: Option<String>,
-
-    /// Filter by position
-    #[arg(short = 'p', long = "pos", value_enum)]
-    position: Option<Position>,
-
-    /// Filtering week number or range (e.g. 3 or 3-5)
-    #[arg(short = 'w', long = "week", alias = "weeks")]
-    weeks: Option<WeekArg>,
-
-    #[arg(short = 'x', long = "exclude")]
-    exclude: Option<PathBuf>,
-
-    /// Calculate fantasy score
+    #[command(flatten)]
+    common: Common,
+    #[command(subcommand)]
+    command: Command,
+}
+#[derive(ClapArgs, Clone, Default)]
+struct Window {
     #[arg(long)]
-    score: Option<String>,
-
-    /// Choose how to aggregate scores
-    #[arg(long = "score-by", default_value_t = ScoreBy::Player)]
-    score_by: ScoreBy,
+    season: Option<u16>,
+    #[arg(long)]
+    week: Option<u8>,
 }
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Display)]
-#[display(style = "lowercase")]
-pub enum ScoreBy {
-    PlayerGame,
-    Player,
-    Game,
-    // FantasyTeam,
-}
-
-#[derive(Copy, Clone, Debug)]
-enum WeekArg {
-    Week(u16),
-    WeekRange(u16, u16),
-}
-
-impl std::str::FromStr for WeekArg {
-    type Err = std::num::ParseIntError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let parts: Vec<u16> = s.split('-').map(str::parse).try_collect()?;
-        match &*parts {
-            [single] => Ok(WeekArg::Week(*single)),
-            [start, end] if start <= end => Ok(WeekArg::WeekRange(*start, *end)),
-            _ => Err(s.parse::<u16>().unwrap_err()),
+impl Window {
+    fn params(&self, common: &Common) -> AnalysisParams {
+        AnalysisParams {
+            season: self.season,
+            week: self.week,
+            as_of: common.as_of,
+            ..Default::default()
         }
     }
 }
+#[derive(Subcommand)]
+enum Command {
+    /// Summarize players. Omitted week uses latest known actual week, then earliest known projection, then 1.
+    View {
+        #[arg(value_parser=["season","week"],default_value="season")]
+        period: String,
+        number: Option<u16>,
+    },
+    Search {
+        terms: Vec<String>,
+    },
+    Analyze {
+        #[arg(short, long, conflicts_with = "player")]
+        team: Option<String>,
+        #[arg(short, long)]
+        player: Option<String>,
+        #[command(flatten)]
+        window: Window,
+    },
+    Draft {
+        #[arg(short, long)]
+        team: Option<String>,
+        #[arg(long)]
+        strategy: Option<String>,
+        #[command(flatten)]
+        window: Window,
+    },
+    #[command(subcommand)]
+    Moves(Moves),
+    #[command(subcommand)]
+    Config(Config),
+    #[command(subcommand)]
+    Data(Data),
+    History,
+    /// Evaluate queries using only evidence available at each query cutoff.
+    Replay {
+        #[arg(short, long)]
+        team: String,
+        file: PathBuf,
+    },
+    Strategies,
+}
+#[derive(Subcommand)]
+enum Moves {
+    Waivers {
+        #[arg(short, long)]
+        team: Option<String>,
+        #[arg(long)]
+        strategy: Option<String>,
+        #[command(flatten)]
+        window: Window,
+    },
+    Trades {
+        #[arg(short, long)]
+        team: Option<String>,
+        #[arg(long)]
+        strategy: Option<String>,
+        #[command(flatten)]
+        window: Window,
+    },
+    Opponent {
+        #[arg(short, long)]
+        team: String,
+        #[command(flatten)]
+        window: Window,
+    },
+    Trade {
+        #[arg(short, long)]
+        team: String,
+        #[arg(required=true,value_parser=fff_cli::transfer)]
+        transfers: Vec<fff::Transfer>,
+        #[command(flatten)]
+        window: Window,
+    },
+}
+#[derive(Subcommand)]
+enum Config {
+    Show,
+    Set { file: PathBuf },
+}
+#[derive(Subcommand)]
+enum Data {
+    /// Import timestamped players and evidence JSON; use - for stdin.
+    Import { file: PathBuf },
+    /// Export state plus event provenance as JSON.
+    Export,
+    /// Discover operations, input schemas, units, and DuckDB quickstart.
+    Schema,
+    /// Initialize an explicitly synthetic, reproducible sample league.
+    Demo,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Import {
+    #[serde(default)]
+    players: Vec<Player>,
+    #[serde(default)]
+    evidence: Vec<Evidence>,
+}
 
-fn main() -> Result<()> {
-    let args = Args::parse();
-
-    // Set the default level based on verbosity
-    let default_level = match args.verbose {
-        0 => LevelFilter::Warn,
-        1 => LevelFilter::Info,
-        2 => LevelFilter::Debug,
-        _ => LevelFilter::Trace,
+fn run(args: &Args) -> fff::Result<()> {
+    let store = fff::store::Store::new(&args.common.store);
+    if matches!(&args.command, Command::Data(Data::Schema)) {
+        return emit(&fff_cli::schema(), args.common.json);
+    }
+    if matches!(&args.command, Command::Data(Data::Demo)) {
+        store.initialize(fff::demo::database())?;
+        if args.common.json {
+            emit(&store.read()?.state, true)?;
+        } else {
+            println!(
+                "Initialized synthetic demo at {}.",
+                args.common.store.display()
+            );
+        }
+        return Ok(());
+    }
+    let db = store.read()?;
+    let mut params = AnalysisParams {
+        as_of: args.common.as_of,
+        ..Default::default()
     };
-
-    let config = ConfigBuilder::new().add_filter_allow_str("fff").build();
-
-    // Initialize the logger with the custom configuration
-    TermLogger::init(
-        default_level,
-        config,
-        TerminalMode::Mixed,
-        ColorChoice::Auto,
-    )
-    .unwrap();
-
-    log::trace!("Args {:#?}", args);
-
-    let mut pbp_filter = PbpFilter::new();
-    let mut roster_filter = RosterFilter::new();
-
-    if let Some(team) = args.team {
-        pbp_filter = pbp_filter.team(&team);
-        roster_filter = roster_filter.team(&team);
-    }
-
-    if let Some(pos) = args.position {
-        roster_filter = roster_filter.position(pos);
-        // pbp doesn't have a way to filter on position, so we have to do it after joining with roster df
-    }
-
-    match args.weeks {
-        Some(WeekArg::Week(week)) => {
-            pbp_filter = pbp_filter.week(week);
-            roster_filter = roster_filter.week(week);
+    let result = match &args.command {
+        Command::View { period, number } => {
+            if period == "week" {
+                params.week = Some(match number {
+                    Some(number) => u8::try_from(*number)
+                        .map_err(|_| fff::Error::Invalid("Week must fit in 1..=255".into()))?,
+                    None => {
+                        let at = args.common.as_of.unwrap_or_else(fff::now);
+                        let state = fff_cli::state_at(&db, args.common.as_of)?;
+                        let eligible = |kind| {
+                            state
+                                .evidence
+                                .iter()
+                                .filter(move |e| {
+                                    e.kind == kind
+                                        && e.season == state.config.season
+                                        && e.known_at <= at
+                                        && e.effective_at <= at
+                                })
+                                .map(|e| e.week)
+                        };
+                        eligible(fff::EvidenceKind::Actual)
+                            .max()
+                            .or_else(|| eligible(fff::EvidenceKind::Projection).min())
+                            .unwrap_or(1)
+                    }
+                });
+            } else {
+                params.season = *number;
+            }
+            fff_cli::read_operation(&db, "view", &params)?
         }
-        Some(WeekArg::WeekRange(week, through)) => {
-            pbp_filter = pbp_filter.week_range(week, through);
-            roster_filter = roster_filter.week_range(week, through);
+        Command::Search { terms } => {
+            params.q = Some(terms.join(" "));
+            fff_cli::read_operation(&db, "search", &params)?
         }
-        None => {}
-    }
-
-    if let Some(_exclude) = args.exclude {
-        todo!("Implement --exclude");
-    }
-
-    // Finalize the filters
-    let pbp_filter = pbp_filter.build();
-    let roster_filter = roster_filter.build();
-
-    let pbp_df = PbpDf::load(args.year)?;
-    log::info!("Loaded {} plays", pbp_df.height());
-
-    let game_df = pbp_df.filter(pbp_filter)?;
-    log::info!("Filtered to {} plays", game_df.height());
-    let mut fantasy_stats = game_df.fantasy_stats()?;
-
-    if let Some(position) = args.position {
-        let roster_df = RosterDf::load(args.year)?;
-        log::info!("Loaded {} roster entries", roster_df.height());
-        let position_df = roster_df.filter(roster_filter)?.unique_players()?;
-
-        log::info!("Filtered players for position: {}", position);
-        let print_cols = ["week", "team", "position", "gsis_id", "full_name", "status"];
-        debug_df(&position_df, &print_cols)?;
-
-        // Merge roster_df with fantasy_stats
-        fantasy_stats = fantasy_stats.merge_roster(position_df)?;
-        log::info!("Stats for position: {}", position);
-        let print_cols = cols(["game_id", "player_id", "player_name", "position"]);
-        if args.score.is_none() {
-            print_df(&fantasy_stats, print_cols)?;
+        Command::Analyze {
+            team,
+            player,
+            window,
+        } => {
+            params = window.params(&args.common);
+            params.team = team.clone();
+            params.player = player.clone();
+            fff_cli::read_operation(
+                &db,
+                if player.is_some() { "player" } else { "team" },
+                &params,
+            )?
         }
-    }
-
-    if let Some(score) = args.score {
-        let scoring = match &*score {
-            "ppr" => Scoring::ppr(),
-            "half-ppr" => Scoring::half_ppr(),
-            "no-ppr" => Scoring::no_ppr(),
-            "shawn" => crazy_shawn_scoring(),
-            _ => bail!("Unsupported scoring. Use: ppr, half-ppr, no-ppr, or shawn"),
-        };
-        let scores = match args.score_by {
-            ScoreBy::Player => fantasy_stats.score_by_player(scoring)?,
-            ScoreBy::PlayerGame => fantasy_stats.score(scoring)?,
-            ScoreBy::Game => fantasy_stats.score_by_game(scoring)?,
-        };
-        let print_cols = match args.score_by {
-            ScoreBy::Player => all(),
-            ScoreBy::Game => all(),
-            ScoreBy::PlayerGame => cols(["game_id", "week", "team", "player_id", "fantasy_points"]),
-        };
-        log::info!("Fantasy points for query");
-        print_df(&scores, print_cols)?;
-    }
-
-    Ok(())
+        Command::Draft {
+            team,
+            strategy,
+            window,
+        } => {
+            params = window.params(&args.common);
+            params.team = team.clone();
+            params.strategy = strategy.clone();
+            fff_cli::read_operation(&db, "board", &params)?
+        }
+        Command::Moves(moves) => match moves {
+            Moves::Waivers {
+                team,
+                strategy,
+                window,
+            }
+            | Moves::Trades {
+                team,
+                strategy,
+                window,
+            } => {
+                params = window.params(&args.common);
+                params.team = team.clone();
+                params.strategy = strategy.clone();
+                fff_cli::read_operation(
+                    &db,
+                    if matches!(moves, Moves::Waivers { .. }) {
+                        "waivers"
+                    } else {
+                        "trades"
+                    },
+                    &params,
+                )?
+            }
+            Moves::Opponent { team, window } => {
+                params = window.params(&args.common);
+                params.team = Some(team.clone());
+                fff_cli::read_operation(&db, "opponent", &params)?
+            }
+            Moves::Trade {
+                team,
+                transfers,
+                window,
+            } => {
+                params = window.params(&args.common);
+                fff_cli::trade_operation(&db, team, transfers, &params.query(&db.state))?
+            }
+        },
+        Command::Config(Config::Show) => serde_json::to_value(&db.state.config)?,
+        Command::Config(Config::Set { file }) => {
+            serde_json::to_value(store.execute(args.common.request(
+                Action::Configure {
+                    config: read_json(file)?,
+                },
+                db.state.revision,
+            ))?)?
+        }
+        Command::Data(Data::Import { file }) => {
+            let import: Import = read_json(file)?;
+            serde_json::to_value(store.execute(args.common.request(
+                Action::Import {
+                    players: import.players,
+                    evidence: import.evidence,
+                },
+                db.state.revision,
+            ))?)?
+        }
+        Command::Data(Data::Export) => return emit(&db, true),
+        Command::Data(Data::Demo | Data::Schema) => unreachable!(),
+        Command::History => serde_json::to_value(&db.events)?,
+        Command::Replay { team, file } => {
+            fff_cli::replay_operation(&db, team, &read_json::<Vec<fff::Query>>(file)?)?
+        }
+        Command::Strategies => fff_cli::read_operation(&db, "strategies", &params)?,
+    };
+    emit(&result, args.common.json)
 }
-
-fn debug_df(df: &DataFrame, print_cols: &[&str]) -> Result<()> {
-    let print_df = df.clone().lazy().select([cols(print_cols)]).collect()?;
-    log::debug!("{}", print_df);
-    Ok(())
-}
-
-fn print_df(df: &DataFrame, print_cols: Expr) -> Result<()> {
-    let print_df = df.clone().lazy().select([print_cols]).collect()?;
-    println!("{}", print_df);
-    Ok(())
+fn main() {
+    let args = Args::parse();
+    if let Err(error) = run(&args) {
+        fff_cli::fail(error, args.common.json)
+    }
 }

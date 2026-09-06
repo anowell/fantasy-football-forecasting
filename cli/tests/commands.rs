@@ -1,0 +1,191 @@
+use std::process::Command;
+
+#[test]
+fn manager_and_analysis_share_store_and_structured_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("league.json");
+    let run = |binary: &str, args: &[&str]| {
+        Command::new(binary)
+            .arg("--store")
+            .arg(&path)
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let created = run(
+        env!("CARGO_BIN_EXE_fffmgr"),
+        &["create", "brc", "--name", "Bro Code"],
+    );
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let state: serde_json::Value = serde_json::from_slice(&created.stdout).unwrap();
+    assert_eq!(state["config"]["teams"][0]["name"], "Bro Code");
+    let config = run(env!("CARGO_BIN_EXE_fff"), &["config", "show"]);
+    assert!(config.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&config.stdout).unwrap();
+    assert_eq!(value["teams"][0]["id"], "brc");
+    let stale = run(
+        env!("CARGO_BIN_EXE_fffmgr"),
+        &["--expected-revision", "0", "create", "other"],
+    );
+    assert!(!stale.status.success());
+    let history = run(env!("CARGO_BIN_EXE_fff"), &["history"]);
+    assert!(history.status.success());
+    let events: serde_json::Value = serde_json::from_slice(&history.stdout).unwrap();
+    assert_eq!(events.as_array().unwrap().len(), 1);
+}
+
+fn seeded_store(path: &std::path::Path, evidence: Vec<fff::Evidence>) -> fff::store::Store {
+    use fff::*;
+    let store = store::Store::new(path);
+    let config = LeagueConfig {
+        teams: vec![Team {
+            id: "a".into(),
+            name: "A".into(),
+        }],
+        draft_order: vec!["a".into()],
+        starters: vec![
+            Slot {
+                id: "rb1".into(),
+                positions: vec!["RB".into()],
+            },
+            Slot {
+                id: "flex1".into(),
+                positions: vec!["RB".into(), "WR".into()],
+            },
+        ],
+        bench_slots: 2,
+        ..Default::default()
+    };
+    let players = (1..=3)
+        .map(|i| Player {
+            id: format!("p{i}"),
+            name: format!("Player {i}"),
+            nfl_team: "SEA".into(),
+            number: Some(i),
+            position: "RB".into(),
+            bye_week: None,
+            status: "active".into(),
+        })
+        .collect();
+    for (id, action) in [
+        ("config", Action::Configure { config }),
+        ("players", Action::Import { players, evidence }),
+    ] {
+        store
+            .execute(CommandRequest {
+                id: id.into(),
+                expected_revision: None,
+                effective_at: 1,
+                source: "test".into(),
+                reason: None,
+                action,
+            })
+            .unwrap();
+    }
+    store
+}
+fn cli(path: &std::path::Path, binary: &str, args: &[&str]) -> std::process::Output {
+    Command::new(binary)
+        .arg("--store")
+        .arg(path)
+        .arg("--json")
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn success(output: std::process::Output) -> serde_json::Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn automatic_starter_slots_use_flex_preserve_existing_and_never_displace() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("league.json");
+    let store = seeded_store(&path, vec![]);
+    let run = |args: &[&str]| cli(&path, env!("CARGO_BIN_EXE_fffmgr"), args);
+    success(run(&["add", "a/sea1", "--starter"]));
+    assert_eq!(
+        store.read().unwrap().state.rosters[0].slot.as_deref(),
+        Some("rb1")
+    );
+    success(run(&["add", "a/sea2", "--bench"]));
+    success(run(&["start", "a/sea2"]));
+    assert_eq!(
+        store.read().unwrap().state.rosters[1].slot.as_deref(),
+        Some("flex1")
+    );
+    let before = store.read().unwrap();
+    let rejected = run(&["add", "a/sea3", "--starter"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("No eligible open starter slot"));
+    assert_eq!(store.read().unwrap(), before);
+    success(run(&["bench", "a/sea1"]));
+    success(run(&["start", "a/sea2"]));
+    assert_eq!(
+        store.read().unwrap().state.rosters[1].slot.as_deref(),
+        Some("flex1"),
+        "Keep the existing slot even when an earlier slot opens"
+    );
+    success(run(&["start", "a/sea1", "--pos", "rb1"]));
+    success(run(&["add", "a/sea3", "--bench"]));
+    let before = store.read().unwrap();
+    assert!(!run(&["start", "a/sea3"]).status.success());
+    assert_eq!(store.read().unwrap(), before);
+}
+
+#[test]
+fn omitted_view_week_uses_known_evidence_and_search_accepts_no_terms() {
+    use fff::*;
+    let evidence = |week, kind, known_at, season| Evidence {
+        player_id: "p1".into(),
+        season,
+        week,
+        kind,
+        source: "test".into(),
+        known_at,
+        effective_at: 1,
+        points: Some(10.),
+        stats: None,
+        opportunity: None,
+        unavailable_stats: vec![],
+        scoring_fingerprint: None,
+    };
+    let cases = vec![
+        (
+            vec![
+                evidence(3, EvidenceKind::Actual, 2, 2026),
+                evidence(20, EvidenceKind::Actual, now() + 1000, 2026),
+                evidence(1, EvidenceKind::Projection, 2, 2026),
+                evidence(18, EvidenceKind::Actual, 2, 2025),
+            ],
+            3,
+        ),
+        (
+            vec![
+                evidence(4, EvidenceKind::Projection, 2, 2026),
+                evidence(2, EvidenceKind::Projection, 2, 2026),
+            ],
+            2,
+        ),
+        (vec![], 1),
+    ];
+    for (evidence, expected) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("league.json");
+        seeded_store(&path, evidence);
+        let result = success(cli(&path, env!("CARGO_BIN_EXE_fff"), &["view", "week"]));
+        assert_eq!(result[0]["meta"]["week"], expected);
+        let result = success(cli(&path, env!("CARGO_BIN_EXE_fff"), &["search"]));
+        assert_eq!(result.as_array().unwrap().len(), 3);
+    }
+}

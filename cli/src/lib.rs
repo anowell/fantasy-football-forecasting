@@ -1,0 +1,617 @@
+use clap::Args;
+use fff::{Action, CommandRequest, Database, LeagueState, Query, Transfer};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+#[derive(Args, Debug)]
+pub struct Common {
+    #[arg(long, global = true, default_value = "data/league.json")]
+    pub store: PathBuf,
+    #[arg(long, global = true)]
+    pub json: bool,
+    #[arg(long, global = true)]
+    pub as_of: Option<i64>,
+    #[arg(long, global = true)]
+    pub expected_revision: Option<u64>,
+    #[arg(long, global = true)]
+    pub id: Option<String>,
+    #[arg(long, global = true)]
+    pub reason: Option<String>,
+}
+
+impl Common {
+    pub fn request(&self, action: Action, revision: u64) -> CommandRequest {
+        CommandRequest {
+            id: self.id.clone().unwrap_or_else(|| {
+                format!(
+                    "cli-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos()
+                )
+            }),
+            expected_revision: Some(self.expected_revision.unwrap_or(revision)),
+            effective_at: self.as_of.unwrap_or_else(fff::now),
+            source: "cli".into(),
+            reason: self.reason.clone(),
+            action,
+        }
+    }
+    pub fn execute(&self, action: Action) -> fff::Result<LeagueState> {
+        let store = fff::store::Store::new(&self.store);
+        let revision = store.read()?.state.revision;
+        store.execute(self.request(action, revision))
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnalysisParams {
+    pub after: Option<u64>,
+    pub season: Option<u16>,
+    pub week: Option<u8>,
+    pub as_of: Option<i64>,
+    pub team: Option<String>,
+    pub player: Option<String>,
+    pub strategy: Option<String>,
+    pub q: Option<String>,
+}
+impl AnalysisParams {
+    pub fn query(&self, state: &LeagueState) -> Query {
+        Query {
+            season: self.season.unwrap_or(state.config.season),
+            week: self.week,
+            as_of: self.as_of.unwrap_or_else(fff::now),
+        }
+    }
+    pub fn team<'a>(&'a self, state: &'a LeagueState) -> fff::Result<&'a str> {
+        self.team
+            .as_deref()
+            .or(state.config.my_team.as_deref())
+            .ok_or_else(|| {
+                fff::Error::Invalid("Choose a team with --team or league my_team".into())
+            })
+    }
+}
+
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> fff::Result<T> {
+    let bytes = if path == Path::new("-") {
+        let mut bytes = Vec::new();
+        std::io::stdin().read_to_end(&mut bytes)?;
+        bytes
+    } else {
+        std::fs::read(path)?
+    };
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub fn transfer(text: &str) -> Result<Transfer, String> {
+    let (from_player, to) = text.split_once('=').ok_or("Use FROM/PLAYER=TO")?;
+    let (from, player) = team_player(from_player)?;
+    if to.is_empty() {
+        return Err("Destination team is required".into());
+    }
+    Ok(Transfer {
+        player,
+        from,
+        to: to.into(),
+    })
+}
+
+pub fn team_player(text: &str) -> Result<(String, String), String> {
+    let (team, player) = text.split_once('/').ok_or("Use TEAM/PLAYER")?;
+    if team.is_empty() || player.is_empty() {
+        return Err("Use TEAM/PLAYER".into());
+    }
+    Ok((team.into(), player.into()))
+}
+
+pub fn emit<T: Serialize>(value: &T, structured: bool) -> fff::Result<()> {
+    let value = serde_json::to_value(value)?;
+    if structured {
+        println!("{}", serde_json::to_string_pretty(&value)?);
+    } else {
+        human(&value, 0);
+    }
+    Ok(())
+}
+
+fn human(value: &Value, depth: usize) {
+    if human_analysis(value) {
+        return;
+    }
+    match value {
+        Value::Array(rows) => {
+            if rows.is_empty() {
+                println!("No results.");
+            }
+            for row in rows {
+                if human_analysis(row) {
+                    continue;
+                }
+                if let Some(obj) = row.as_object() {
+                    let simple = obj
+                        .iter()
+                        .filter(|(_, v)| !v.is_array() && !v.is_object())
+                        .map(|(k, v)| format!("{}: {}", k.replace('_', " "), scalar(v)))
+                        .collect::<Vec<_>>();
+                    println!("{}{}", "  ".repeat(depth), simple.join("  ·  "));
+                    for (key, nested) in obj.iter().filter(|(_, v)| v.is_array() || v.is_object()) {
+                        println!("{}{}", "  ".repeat(depth + 1), key.replace('_', " "));
+                        human(nested, depth + 2);
+                    }
+                } else {
+                    human(row, depth);
+                }
+            }
+        }
+        Value::Object(obj) => {
+            for (key, child) in obj {
+                if child.is_array() || child.is_object() {
+                    println!("{}{}", "  ".repeat(depth), key.replace('_', " "));
+                    human(child, depth + 1);
+                } else {
+                    println!(
+                        "{}{}: {}",
+                        "  ".repeat(depth),
+                        key.replace('_', " "),
+                        scalar(child)
+                    );
+                }
+            }
+        }
+        _ => println!("{}{}", "  ".repeat(depth), scalar(value)),
+    }
+}
+fn scalar(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => "—".into(),
+        Value::Number(n) if n.is_f64() => format!("{:.2}", n.as_f64().unwrap_or_default()),
+        _ => value.to_string(),
+    }
+}
+
+pub fn fail(error: fff::Error, structured: bool) -> ! {
+    let code = match &error {
+        fff::Error::Conflict { .. } => "revision_conflict",
+        fff::Error::Io(_) => "store_error",
+        _ => "invalid_request",
+    };
+    if structured {
+        eprintln!(
+            "{}",
+            json!({"error":{"code":code, "message":error.to_string()}})
+        );
+    } else {
+        eprintln!("Error: {error}");
+    }
+    std::process::exit(1)
+}
+
+pub fn schema() -> Value {
+    json!({
+        "schema_version":1,
+        "endpoints": [
+            {"method":"GET","path":"/api/snapshot","response":"LeagueState with evidence omitted (empty array); use /api/export for raw data"}, {"method":"GET","path":"/api/export","response":"complete Database"}, {"method":"GET","path":"/api/events","query":["after"],"response":"Compact events; import arrays empty, player_count/evidence_count and summary included. Full canonical history: /api/export"},
+            {"method":"GET","path":"/api/search","query":["q"]}, {"method":"GET","path":"/api/strategies"}, {"method":"GET","path":"/api/issues"},
+            {"method":"GET","path":"/api/analysis/view","query":["season","week","as_of"]},
+            {"method":"GET","path":"/api/analysis/board","query":["season","week","as_of","team","strategy"]},
+            {"method":"GET","path":"/api/analysis/team","query":["season","week","as_of","team"]},
+            {"method":"GET","path":"/api/analysis/player","query":["season","week","as_of","player"]},
+            {"method":"GET","path":"/api/analysis/waivers","query":["season","week","as_of","team","strategy"]},
+            {"method":"GET","path":"/api/analysis/trades","query":["season","week","as_of","team","strategy"]},
+            {"method":"GET","path":"/api/analysis/opponent","query":["season","week","as_of","team"]},
+            {"method":"POST","path":"/api/analysis/trade","body":{"team":"string","transfers":[{"player":"id","from":"team","to":"team"}],"query":{"season":2026,"week":1,"as_of":0}}},
+            {"method":"POST","path":"/api/analysis/replay","body":{"team":"string","queries":[]}},
+            {"method":"POST","path":"/api/commands","body":"CommandRequest"}, {"method":"GET","path":"/api/schema"}
+        ],
+        "command_request":{"id":"unique retry-stable string","expected_revision":"optional integer, conflicts return HTTP 409","effective_at":"Unix UTC seconds","source":"string","reason":"optional string","action":"tagged action object"},
+        "actions":[
+            {"action":"configure","config":"LeagueConfig"}, {"action":"import","players":[],"evidence":[]},
+            {"action":"create_team","id":"team","name":"Team name"}, {"action":"remove_team","team":"team"},
+            {"action":"add","team":"team","player":"canonical ID or current shorthand","slot":null,"source":"waivers"},
+            {"action":"drop","team":"team","player":"id"}, {"action":"set_slot","team":"team","player":"id","slot":null},
+            {"action":"trade","transfers":[{"player":"id","from":"team","to":"other"}]},
+            {"action":"batch","actions":[{"action":"drop","team":"team","player":"outgoing"},{"action":"add","team":"team","player":"incoming","slot":null,"source":"waivers"}]},
+            {"action":"draft","team":"team","player":"id","pick":null},
+            {"action":"correct_pick","pick":1,"team":"team","player":"id"}, {"action":"remove_pick","pick":1}
+        ],
+        "batch_limits":"1–100 add/drop/set_slot/trade actions; final roster is validated atomically",
+        "roster_slots":"slot=null means bench or not yet assigned to a starter slot. Total capacity is starters plus bench_slots; draft picks begin unassigned. Locked starter assignments enforce eligibility and one player per slot.",
+        "default_config":fff::LeagueConfig::default(),
+        "import_example":{"players":[{"id":"00-example","name":"Example Player","nfl_team":"SEA","number":32,"position":"RB","status":"active","bye_week":9}],"evidence":[{"player_id":"00-example","season":2026,"week":1,"kind":"projection","source":"your-provider","known_at":1788652800_i64,"effective_at":1788652800_i64,"stats":{"rushing_yards":75.0,"rushing_tds":0.5},"points":null,"opportunity":15.0,"unavailable_stats":[]}]},
+        "stat_fields":fff::StatLine::schema(),
+        "unavailable_stats":"List StatLine field names the provider cannot supply. Analysis rejects scoring that needs unavailable components; missing data is not zero.",
+        "bonus_counts":"Bonus fields are explicit counts for actuals and expected counts/probabilities for projections. Never apply yardage thresholds to mean projected yards. Long-TD counts use inclusive league thresholds.",
+        "raw_quickstart":{"export":"fff --json data export > league.json","duckdb":"SELECT p.key AS player_id, p.value FROM read_json_auto('league.json', maximum_object_size=268435456) AS db, LATERAL json_each(to_json(db.state.players)) AS p;","keys":{"players":"canonical provider ID","evidence":"player_id + season + week + kind + source + known_at","events":"revision, unique command id"},"time":"All times are Unix UTC seconds. known_at is when evidence was available; projection effective_at is its issue/valid-from time, not future kickoff. Actual effective_at is the observed event time. Exported corrected actuals do not prove historical availability.","points":"points must already use this league's scoring. Prefer stats for rescoring; never import ranking/ECR as points."}
+    })
+}
+
+pub fn state_at(db: &Database, at: Option<i64>) -> fff::Result<LeagueState> {
+    match at {
+        Some(at) => fff::engine::snapshot(db, at),
+        None => Ok(db.state.clone()),
+    }
+}
+
+pub fn read_operation(
+    db: &Database,
+    operation: &str,
+    params: &AnalysisParams,
+) -> fff::Result<Value> {
+    if operation == "events" {
+        return Ok(serde_json::to_value(&db.events)?);
+    }
+    if operation == "strategies" {
+        return Ok(serde_json::to_value(fff::analysis::strategies())?);
+    }
+    let state = state_at(db, params.as_of)?;
+    let query = params.query(&state);
+    let result = match operation {
+        "snapshot" => serde_json::to_value(&state)?,
+        "issues" => serde_json::to_value(fff::engine::issues(&state))?,
+        "search" => serde_json::to_value(fff::engine::search(
+            &state,
+            params.q.as_deref().unwrap_or(""),
+        ))?,
+        "view" => {
+            let rows = state
+                .players
+                .keys()
+                .map(|player| fff::analysis::player_analysis(&state, player, &query))
+                .collect::<fff::Result<Vec<_>>>()?;
+            serde_json::to_value(rows)?
+        }
+        "board" => {
+            let mut board = fff::analysis::draft_board(&state, params.team(&state)?, &query)?;
+            if let Some(strategy) = &params.strategy {
+                if !board.strategies.iter().any(|s| &s.id == strategy) {
+                    return Err(fff::Error::Invalid(format!("Unknown strategy {strategy}")));
+                }
+                board.players.sort_by(|a, b| {
+                    let score = |r: &fff::analysis::DraftRow| {
+                        r.scores
+                            .iter()
+                            .find(|s| &s.strategy == strategy)
+                            .and_then(|s| s.value)
+                    };
+                    score(b)
+                        .partial_cmp(&score(a))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then(a.player.id.cmp(&b.player.id))
+                });
+            }
+            serde_json::to_value(board)?
+        }
+        "team" => serde_json::to_value(fff::analysis::team_analysis(
+            &state,
+            params.team(&state)?,
+            &query,
+        )?)?,
+        "player" => {
+            let identity = params
+                .player
+                .as_deref()
+                .ok_or_else(|| fff::Error::Invalid("Player is required".into()))?;
+            let id = fff::engine::resolve_player(&state, identity)?;
+            serde_json::to_value(fff::analysis::player_analysis(&state, &id, &query)?)?
+        }
+        "waivers" => {
+            let strategy = params
+                .strategy
+                .as_deref()
+                .or_else(|| state.config.strategies.first().map(String::as_str))
+                .unwrap_or("projected");
+            serde_json::to_value(fff::analysis::waiver_candidates_with_strategy(
+                &state,
+                params.team(&state)?,
+                &query,
+                strategy,
+                30,
+            )?)?
+        }
+        "trades" => {
+            let strategy = params
+                .strategy
+                .as_deref()
+                .or_else(|| state.config.strategies.first().map(String::as_str))
+                .unwrap_or("projected");
+            serde_json::to_value(fff::analysis::search_trades_with_strategy(
+                &state,
+                params.team(&state)?,
+                &query,
+                strategy,
+                30,
+            )?)?
+        }
+        "opponent" => serde_json::to_value(fff::analysis::opponent_profile(
+            db,
+            params.team(&state)?,
+            &query,
+        )?)?,
+        _ => {
+            return Err(fff::Error::Invalid(format!(
+                "Unknown read operation {operation}"
+            )))
+        }
+    };
+    Ok(result)
+}
+
+pub fn trade_operation(
+    db: &Database,
+    team: &str,
+    transfers: &[Transfer],
+    query: &Query,
+) -> fff::Result<Value> {
+    let state = state_at(db, Some(query.as_of))?;
+    if !state.config.teams.iter().any(|t| t.id == team) {
+        return Err(fff::Error::Invalid(format!("Unknown team {team}")));
+    }
+    let transfers = transfers
+        .iter()
+        .map(|t| {
+            Ok(Transfer {
+                player: fff::engine::resolve_player(&state, &t.player)?,
+                from: t.from.clone(),
+                to: t.to.clone(),
+            })
+        })
+        .collect::<fff::Result<Vec<_>>>()?;
+    Ok(serde_json::to_value(fff::analysis::evaluate_trade(
+        &state, &transfers, query,
+    )?)?)
+}
+
+pub fn replay_operation(db: &Database, team: &str, queries: &[Query]) -> fff::Result<Value> {
+    Ok(serde_json::to_value(fff::replay::replay(
+        db, team, queries,
+    )?)?)
+}
+
+fn human_analysis(value: &Value) -> bool {
+    if value.get("revision").is_some() && value.get("config").is_some() {
+        println!(
+            "Saved revision {} · {} players · {} roster entries.",
+            value["revision"],
+            value["players"].as_object().map_or(0, |x| x.len()),
+            value["rosters"].as_array().map_or(0, |x| x.len())
+        );
+        return true;
+    }
+    if let Some(rows) = value.as_array() {
+        if rows
+            .first()
+            .is_some_and(|r| r.get("player").is_some() || r.get("nfl_team").is_some())
+        {
+            player_table(rows);
+            return true;
+        }
+        if rows.first().is_some_and(|r| r.get("add").is_some()) {
+            println!("{:<20} {:<20} {:>10}", "ADD", "DROP", "GAIN");
+            for row in rows {
+                println!(
+                    "{:<20} {:<20} {:>10}",
+                    scalar(&row["add"]),
+                    scalar(&row["drop"]),
+                    scalar(&row["projected_gain"])
+                );
+                show_strategy_gains(&row["strategy_gains"]);
+            }
+            return true;
+        }
+        if rows.first().is_some_and(|r| r.get("recorded_at").is_some()) {
+            for row in rows {
+                println!(
+                    "r{}  {}  {}  {}",
+                    row["revision"],
+                    scalar(&row["action"]["action"]),
+                    scalar(&row["source"]),
+                    scalar(&row["effective_at"])
+                );
+            }
+            return true;
+        }
+    }
+    if value.get("teams").is_some() && value.get("transfers").is_some() {
+        if let Some(transfers) = value["transfers"].as_array() {
+            for transfer in transfers {
+                println!(
+                    "{}: {} → {}",
+                    scalar(&transfer["player"]),
+                    scalar(&transfer["from"]),
+                    scalar(&transfer["to"])
+                );
+            }
+        }
+        if let Some(teams) = value["teams"].as_array() {
+            for team in teams {
+                println!(
+                    "{}  {} → {} starting points ({:+.2})",
+                    scalar(&team["team_id"]),
+                    scalar(&team["before_points"]),
+                    scalar(&team["after_points"]),
+                    team["projected_gain"].as_f64().unwrap_or_default()
+                );
+                show_strategy_gains(&team["strategy_gains"]);
+            }
+        }
+        lines(&value["warnings"]);
+        return true;
+    }
+    if let Some(players) = value.get("players").and_then(Value::as_array) {
+        if value.get("meta").is_some() {
+            println!(
+                "{} · season {} · week {}",
+                scalar(&value["team_id"]),
+                scalar(&value["meta"]["season"]),
+                scalar(&value["meta"]["week"])
+            );
+            if value.get("projected_starting_points").is_some() {
+                println!(
+                    "Projected starting points: {}",
+                    scalar(&value["projected_starting_points"])
+                );
+            }
+            player_table(players);
+            if let Some(lineups) = value["lineups"].as_array() {
+                for lineup in lineups {
+                    println!(
+                        "Week {} lineup · {} points{}",
+                        lineup["week"],
+                        scalar(&lineup["projected_points"]),
+                        if lineup["complete"] == true {
+                            ""
+                        } else {
+                            " · incomplete"
+                        }
+                    );
+                    if let Some(starters) = lineup["starters"].as_array() {
+                        for slot in starters {
+                            println!(
+                                "  {:<8} {:<22} {:>8}",
+                                scalar(&slot["slot"]),
+                                scalar(&slot["player_id"]),
+                                scalar(&slot["projected_points"])
+                            );
+                        }
+                    }
+                }
+            }
+            lines(&value["signals"]);
+            meta_line(&value["meta"]);
+            return true;
+        }
+    }
+    if value.get("player").is_some() && value.get("weeks").is_some() {
+        player_table(std::slice::from_ref(value));
+        println!(
+            "{:<8} {:>12} {:>12} {:>12}",
+            "WEEK", "PROJECTED", "ACTUAL", "DIFFERENCE"
+        );
+        if let Some(weeks) = value["weeks"].as_array() {
+            for week in weeks {
+                println!(
+                    "{:<8} {:>12} {:>12} {:>12}",
+                    scalar(&week["week"]),
+                    scalar(&week["projected"]),
+                    scalar(&week["actual"]),
+                    scalar(&week["actual_minus_projected"])
+                );
+            }
+        }
+        lines(&value["signals"]);
+        meta_line(&value["meta"]);
+        return true;
+    }
+    false
+}
+fn player_table(rows: &[Value]) {
+    let board = rows.first().is_some_and(|row| row.get("scores").is_some());
+    let scored = rows
+        .first()
+        .is_some_and(|row| row.get("projected_points").is_some());
+    let actual = rows
+        .first()
+        .is_some_and(|row| row.get("actual_points").is_some());
+    let roster = rows.first().is_some_and(|row| row.get("slot").is_some());
+    let mut header = format!("{:<25} {:<18} {:<5} {:<5}", "PLAYER", "ID", "TEAM", "POS");
+    if scored {
+        header.push_str(&format!(" {:>10} {:>10}", "PROJECTED", "RECENT"));
+    }
+    if actual {
+        header.push_str(&format!(" {:>10}", "ACTUAL"));
+    }
+    if board {
+        header.push_str("       VOR   MARGINAL  OWNER / PICK");
+    }
+    if roster {
+        header.push_str("  SLOT          SOURCE");
+    }
+    println!("{header}");
+    for row in rows {
+        let player = row.get("player").unwrap_or(row);
+        let id = match (player["nfl_team"].as_str(), player["number"].as_u64()) {
+            (Some(team), Some(number)) => format!("{}{number}", team.to_lowercase()),
+            _ => scalar(&player["id"]),
+        };
+        let mut line = format!(
+            "{:<25} {:<18} {:<5} {:<5}",
+            scalar(&player["name"]),
+            id,
+            scalar(&player["nfl_team"]),
+            scalar(&player["position"])
+        );
+        if scored {
+            line.push_str(&format!(
+                " {:>10} {:>10}",
+                scalar(&row["projected_points"]),
+                scalar(&row["recent_points"])
+            ));
+        }
+        if actual {
+            line.push_str(&format!(" {:>10}", scalar(&row["actual_points"])));
+        }
+        if board {
+            let score = |id: &str| {
+                row["scores"]
+                    .as_array()
+                    .and_then(|scores| scores.iter().find(|s| s["strategy"] == id))
+                    .map(|s| scalar(&s["value"]))
+                    .unwrap_or_else(|| "—".into())
+            };
+            line.push_str(&format!(
+                " {:>9} {:>10}  {} / {}",
+                score("vor"),
+                score("roster_marginal"),
+                scalar(&row["owner"]),
+                scalar(&row["pick"])
+            ));
+        }
+        if roster {
+            line.push_str(&format!(
+                "  {:<13} {}",
+                row["slot"].as_str().unwrap_or("bench"),
+                scalar(&row["source"])
+            ));
+        }
+        println!("{line}");
+    }
+}
+
+fn lines(value: &Value) {
+    if let Some(lines) = value.as_array() {
+        for line in lines {
+            println!("  • {}", scalar(line));
+        }
+    }
+}
+fn meta_line(meta: &Value) {
+    println!(
+        "Evidence: {} · latest known: {} · revision {}",
+        scalar(&meta["evidence_count"]),
+        scalar(&meta["latest_known_at"]),
+        scalar(&meta["revision"])
+    );
+    lines(&meta["warnings"]);
+}
+
+fn show_strategy_gains(value: &Value) {
+    if let Some(gains) = value.as_array() {
+        let summary = gains
+            .iter()
+            .map(|gain| format!("{} {}", scalar(&gain["strategy"]), scalar(&gain["value"])))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        if !summary.is_empty() {
+            println!("  {summary}");
+        }
+    }
+}

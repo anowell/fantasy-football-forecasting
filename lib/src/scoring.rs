@@ -1,307 +1,265 @@
-use crate::roster::RosterDf;
-use crate::Result;
-use derive_deref::Deref;
-use polars::prelude::*;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy)]
-pub struct Scoring {
-    pub passing_yd_per_point: f64,
-    pub passing_300yd_bonus: f64,
-    pub passing_400yd_bonus: f64,
-    pub passing_td_points: f64,
-    pub passing_td_50yd_bonus: f64,
-
-    pub rushing_yd_per_point: f64,
-    pub rushing_100yd_bonus: f64,
-    pub rushing_200yd_bonus: f64,
-    pub rushing_td_points: f64,
-    pub rushing_td_50yd_bonus: f64,
-
-    pub reception_points: f64,
-    pub receiving_yd_per_point: f64,
-    pub receiving_100yd_bonus: f64,
-    pub receiving_200yd_bonus: f64,
-    pub receiving_td_points: f64,
-    pub receiving_td_50yd_bonus: f64,
-
-    pub fumble_recovery_td_points: f64,
-    pub return_td_points: f64,
-
-    pub interception_points: f64,
-    pub fumble_lost_points: f64,
-    pub two_point_conversion_points: f64,
-    pub fg_made_points: f64,
-    pub fg_made_40yd_bonus: f64,
-    pub fg_made_50yd_bonus: f64,
-    pub pat_made_points: f64,
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct StatLine {
+    #[serde(skip_serializing_if = "is_zero")]
+    pub passing_yards: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub passing_tds: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub interceptions: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rushing_yards: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rushing_tds: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub receptions: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub receiving_yards: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub receiving_tds: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub two_point_conversions: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fumbles_lost: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fumble_recovery_tds: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub return_tds: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub extra_points: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub missed_extra_points: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub field_goals_0_39: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub field_goals_40_49: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub field_goals_50_plus: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub missed_field_goals: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub passing_300_bonus_count: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub passing_400_bonus_count: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rushing_100_bonus_count: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rushing_200_bonus_count: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub receiving_100_bonus_count: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub receiving_200_bonus_count: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub passing_long_td_count: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rushing_long_td_count: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub receiving_long_td_count: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub defensive_sacks: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub defensive_interceptions: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub defensive_fumble_recoveries: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub defensive_tds: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub defensive_safeties: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub defensive_blocked_kicks: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_0: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_1_6: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_7_13: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_14_20: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_21_27: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_28_34: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_35_plus: f64,
 }
 
-impl Scoring {
-    pub fn ppr() -> Self {
+fn is_zero(value: &f64) -> bool {
+    *value == 0.
+}
+
+impl StatLine {
+    pub fn schema() -> serde_json::Value {
+        let mut schema =
+            serde_json::to_value(Scoring::default()).expect("Scoring serializes to JSON");
+        for value in schema
+            .as_object_mut()
+            .expect("Scoring is an object")
+            .values_mut()
+        {
+            *value = serde_json::json!(0.0);
+        }
+        schema
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Scoring {
+    pub passing_yards: f64,
+    pub passing_tds: f64,
+    pub interceptions: f64,
+    pub rushing_yards: f64,
+    pub rushing_tds: f64,
+    pub receptions: f64,
+    pub receiving_yards: f64,
+    pub receiving_tds: f64,
+    pub two_point_conversions: f64,
+    pub fumbles_lost: f64,
+    pub fumble_recovery_tds: f64,
+    pub return_tds: f64,
+    pub extra_points: f64,
+    pub missed_extra_points: f64,
+    pub field_goals_0_39: f64,
+    pub field_goals_40_49: f64,
+    pub field_goals_50_plus: f64,
+    pub missed_field_goals: f64,
+    pub passing_300_bonus_count: f64,
+    pub passing_400_bonus_count: f64,
+    pub rushing_100_bonus_count: f64,
+    pub rushing_200_bonus_count: f64,
+    pub receiving_100_bonus_count: f64,
+    pub receiving_200_bonus_count: f64,
+    pub passing_long_td_count: f64,
+    pub rushing_long_td_count: f64,
+    pub receiving_long_td_count: f64,
+    pub defensive_sacks: f64,
+    pub defensive_interceptions: f64,
+    pub defensive_fumble_recoveries: f64,
+    pub defensive_tds: f64,
+    pub defensive_safeties: f64,
+    pub defensive_blocked_kicks: f64,
+    pub points_allowed_0: f64,
+    pub points_allowed_1_6: f64,
+    pub points_allowed_7_13: f64,
+    pub points_allowed_14_20: f64,
+    pub points_allowed_21_27: f64,
+    pub points_allowed_28_34: f64,
+    pub points_allowed_35_plus: f64,
+}
+impl Default for Scoring {
+    fn default() -> Self {
         Self {
-            passing_yd_per_point: 25.0,
-            passing_td_points: 4.0,
-            interception_points: -2.0,
-            rushing_yd_per_point: 10.0,
-            rushing_td_points: 6.0,
-            reception_points: 1.0,
-            receiving_yd_per_point: 10.0,
-            receiving_td_points: 6.0,
-            fumble_lost_points: -2.0,
-            two_point_conversion_points: 2.0,
-            fg_made_points: 3.0,
-            pat_made_points: 1.0,
-            passing_300yd_bonus: 0.0,
-            passing_400yd_bonus: 0.0,
-            passing_td_50yd_bonus: 0.0,
-            rushing_100yd_bonus: 0.0,
-            rushing_200yd_bonus: 0.0,
-            rushing_td_50yd_bonus: 0.0,
-            receiving_100yd_bonus: 0.0,
-            receiving_200yd_bonus: 0.0,
-            receiving_td_50yd_bonus: 0.0,
-            fumble_recovery_td_points: 6.0,
-            return_td_points: 6.0,
-            fg_made_40yd_bonus: 0.0,
-            fg_made_50yd_bonus: 0.0,
+            passing_yards: 0.04,
+            passing_tds: 4.,
+            interceptions: -2.,
+            rushing_yards: 0.1,
+            rushing_tds: 6.,
+            receptions: 1.,
+            receiving_yards: 0.1,
+            receiving_tds: 6.,
+            two_point_conversions: 2.,
+            fumbles_lost: -2.,
+            fumble_recovery_tds: 6.,
+            return_tds: 6.,
+            extra_points: 1.,
+            missed_extra_points: -1.,
+            field_goals_0_39: 3.,
+            field_goals_40_49: 4.,
+            field_goals_50_plus: 5.,
+            missed_field_goals: -1.,
+            passing_300_bonus_count: 0.,
+            passing_400_bonus_count: 0.,
+            rushing_100_bonus_count: 0.,
+            rushing_200_bonus_count: 0.,
+            receiving_100_bonus_count: 0.,
+            receiving_200_bonus_count: 0.,
+            passing_long_td_count: 0.,
+            rushing_long_td_count: 0.,
+            receiving_long_td_count: 0.,
+            defensive_sacks: 1.,
+            defensive_interceptions: 2.,
+            defensive_fumble_recoveries: 2.,
+            defensive_tds: 6.,
+            defensive_safeties: 2.,
+            defensive_blocked_kicks: 2.,
+            points_allowed_0: 10.,
+            points_allowed_1_6: 7.,
+            points_allowed_7_13: 4.,
+            points_allowed_14_20: 1.,
+            points_allowed_21_27: 0.,
+            points_allowed_28_34: -1.,
+            points_allowed_35_plus: -4.,
         }
     }
-
+}
+impl Scoring {
+    pub fn fingerprint(&self) -> String {
+        let bytes = serde_json::to_vec(self).expect("Scoring serializes to JSON");
+        let hash = bytes.iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+        });
+        format!("scoring-v1-{hash:016x}")
+    }
+    pub fn ppr() -> Self {
+        Self::default()
+    }
     pub fn half_ppr() -> Self {
-        let mut scoring = Self::ppr();
-        scoring.reception_points = 0.5;
-        scoring
+        Self {
+            receptions: 0.5,
+            ..Self::default()
+        }
     }
-
     pub fn no_ppr() -> Self {
-        let mut scoring = Self::ppr();
-        scoring.reception_points = 0.0;
-        scoring
+        Self {
+            receptions: 0.,
+            ..Self::default()
+        }
     }
-}
-
-pub(crate) static PASSING_QUERY: &str = r#"
-    SELECT 
-        game_id,
-        posteam as team,
-        passer_player_id as player_id,
-        passer_player_name as player_name,
-        SUM(passing_yards) as passing_yards,
-        SUM(pass_touchdown) as pass_touchdowns,
-        SUM(interception) as interceptions,
-        SUM(CASE WHEN passing_yards > 50 THEN pass_touchdown ELSE 0 END) as passing_50yd_td
-    FROM plays
-    WHERE passer_player_name IS NOT NULL
-    GROUP BY game_id, posteam, passer_player_id, passer_player_name
-"#;
-
-pub(crate) static RECEIVING_QUERY: &str = r#"
-    SELECT
-        game_id,
-        posteam as team,
-        receiver_player_id as player_id,
-        receiver_player_name as player_name,
-        SUM(complete_pass) as receptions,
-        SUM(receiving_yards) as receiving_yards,
-        SUM(pass_touchdown) as receiving_touchdowns,
-        SUM(CASE WHEN two_point_conv_result = 'success' THEN 1 ELSE 0 END) as two_pt_conv_made,
-        SUM(CASE WHEN receiving_yards > 50 THEN pass_touchdown ELSE 0 END) as receiving_50yd_td
-    FROM plays
-    WHERE receiver_player_name IS NOT NULL
-    GROUP BY game_id, posteam, receiver_player_id, receiver_player_name
-"#;
-
-pub(crate) static RUSHING_QUERY: &str = r#"
-    SELECT
-        game_id,
-        posteam as team,
-        rusher_player_id as player_id,
-        rusher_player_name as player_name,
-        SUM(rushing_yards) as rushing_yards,
-        SUM(rush_touchdown) as rush_touchdowns,
-        SUM(CASE WHEN two_point_conv_result = 'success' THEN 1 ELSE 0 END) as two_pt_conv_made,
-        SUM(CASE WHEN rushing_yards > 50 THEN rush_touchdown ELSE 0 END) as rushing_50yd_td
-    FROM plays
-    WHERE rusher_player_name IS NOT NULL
-    GROUP BY game_id, posteam, rusher_player_id, rusher_player_name
-"#;
-
-pub(crate) static FUMBLING_QUERY: &str = r#"
-    SELECT
-        game_id,
-        posteam as team,
-        fumbled_1_player_id as player_id,
-        fumbled_1_player_name as player_name,
-        SUM(fumble_lost) as fumbles_lost
-    FROM plays
-    WHERE fumbled_1_player_name IS NOT NULL
-    GROUP BY game_id, posteam, fumbled_1_player_id, fumbled_1_player_name
-"#;
-
-pub(crate) static KICKING_QUERY: &str = r#"
-    SELECT
-        game_id,
-        posteam as team,
-        kicker_player_id as player_id,
-        kicker_player_name as player_name,
-        SUM(CASE WHEN extra_point_result = 'good' THEN 1 ELSE 0 END) as pat_made,
-        SUM(CASE WHEN field_goal_result = 'made' THEN 1 ELSE 0 END) as fg_made,
-        SUM(CASE WHEN kick_distance >= 40 AND field_goal_result = 'made' THEN 1 ELSE 0 END) as fg_40plus_made,
-        SUM(CASE WHEN kick_distance >= 50 AND field_goal_result = 'made' THEN 1 ELSE 0 END) as fg_50plus_made
-    FROM plays
-    WHERE play_type != 'kickoff' AND kicker_player_name IS NOT NULL
-    GROUP BY game_id, posteam, kicker_player_id, kicker_player_name
-"#;
-
-pub(crate) static RETURNING_QUERY: &str = r#"
-    SELECT
-        game_id,
-        team,
-        player_id,
-        player_name,
-        SUM(return_touchdown) as td_returns
-    FROM (
-        SELECT 
-            game_id,
-            posteam as team,
-            COALESCE(
-                lateral_kickoff_returner_player_id, 
-                lateral_punt_returner_player_id, 
-                kickoff_returner_player_id, 
-                punt_returner_player_id
-            ) as player_id,
-            COALESCE(
-                lateral_kickoff_returner_player_name, 
-                lateral_punt_returner_player_name, 
-                kickoff_returner_player_name, 
-                punt_returner_player_name
-            ) as player_name,
-            return_touchdown
-        FROM plays
-        WHERE return_touchdown = 1.0
-    ) as coalesced_players
-    GROUP BY game_id, team, player_id, player_name
-"#;
-
-#[derive(Clone, Deref)]
-pub struct FantasyStatsDf(DataFrame);
-
-impl FantasyStatsDf {
-    pub(crate) fn new(df: DataFrame) -> Self {
-        Self(df)
+    pub fn score(&self, s: &StatLine) -> f64 {
+        macro_rules! sum { ($($field:ident),* $(,)?) => { 0.0 $(+ self.$field * s.$field)* }; }
+        sum!(
+            passing_yards,
+            passing_tds,
+            interceptions,
+            rushing_yards,
+            rushing_tds,
+            receptions,
+            receiving_yards,
+            receiving_tds,
+            two_point_conversions,
+            fumbles_lost,
+            fumble_recovery_tds,
+            return_tds,
+            extra_points,
+            missed_extra_points,
+            field_goals_0_39,
+            field_goals_40_49,
+            field_goals_50_plus,
+            missed_field_goals,
+            passing_300_bonus_count,
+            passing_400_bonus_count,
+            rushing_100_bonus_count,
+            rushing_200_bonus_count,
+            receiving_100_bonus_count,
+            receiving_200_bonus_count,
+            passing_long_td_count,
+            rushing_long_td_count,
+            receiving_long_td_count,
+            defensive_sacks,
+            defensive_interceptions,
+            defensive_fumble_recoveries,
+            defensive_tds,
+            defensive_safeties,
+            defensive_blocked_kicks,
+            points_allowed_0,
+            points_allowed_1_6,
+            points_allowed_7_13,
+            points_allowed_14_20,
+            points_allowed_21_27,
+            points_allowed_28_34,
+            points_allowed_35_plus
+        )
     }
-
-    pub fn filter(self, filter: Expr) -> Result<Self> {
-        let df = self.0.lazy().filter(filter).collect()?;
-        Ok(Self(df))
-    }
-
-    pub fn merge_roster(&self, roster_df: RosterDf) -> Result<FantasyStatsDf> {
-        let join_args = JoinArgs::new(JoinType::Inner).with_coalesce(JoinCoalesce::CoalesceColumns);
-        let merged_df = self.join(&roster_df, ["player_id"], ["gsis_id"], join_args)?;
-
-        log::debug!("{} total players with fantasy points", merged_df.height());
-        Ok(Self(merged_df))
-    }
-
-    /// Takes player fantasy stats dataframe and calculates fantasy score
-    fn score_lazy(self, scoring: Scoring) -> Result<LazyFrame> {
-        let fantasy_df = self
-            .0
-            .lazy()
-            .with_column(scoring_cols(scoring).alias("fantasy_points"));
-        Ok(fantasy_df)
-    }
-
-    pub fn score(self, scoring: Scoring) -> Result<DataFrame> {
-        let df = self
-            .score_lazy(scoring)?
-            .sort(
-                ["fantasy_points"],
-                SortMultipleOptions::default().with_order_descending(true),
-            )
-            .collect()?;
-        Ok(df)
-    }
-
-    pub fn score_by_player(self, scoring: Scoring) -> Result<DataFrame> {
-        let lf = self.score_lazy(scoring)?;
-        let df = lf
-            .group_by(&[col("player_id")])
-            .agg([
-                col("fantasy_points").sum(),
-                cols(["player_name", "team"]).first(),
-            ])
-            .sort(
-                ["fantasy_points"],
-                SortMultipleOptions::default().with_order_descending(true),
-            )
-            .collect()?;
-        Ok(df)
-    }
-
-    // ScoreBy::Game => &["game_id", "week", "team", "fantasy_points"],
-    pub fn score_by_game(self, scoring: Scoring) -> Result<DataFrame> {
-        let lf = self.score_lazy(scoring)?;
-        let df = lf
-            .group_by(&[col("game_id")])
-            .agg([col("fantasy_points").sum(), cols(["week", "team"]).first()])
-            .sort(
-                ["fantasy_points"],
-                SortMultipleOptions::default().with_order_descending(true),
-            )
-            .collect()?;
-        Ok(df)
-    }
-}
-
-fn scoring_cols(scoring: Scoring) -> Expr {
-    col("passing_yards").fill_null(lit(0.0)) / lit(scoring.passing_yd_per_point)
-        + col("pass_touchdowns").fill_null(lit(0.0)) * lit(scoring.passing_td_points)
-        + col("rushing_yards").fill_null(lit(0.0)) / lit(scoring.rushing_yd_per_point)
-        + col("rush_touchdowns").fill_null(lit(0.0)) * lit(scoring.rushing_td_points)
-        + col("receptions").fill_null(lit(0.0)) * lit(scoring.reception_points)
-        + col("receiving_yards").fill_null(lit(0.0)) / lit(scoring.receiving_yd_per_point)
-        + col("receiving_touchdowns").fill_null(lit(0.0)) * lit(scoring.receiving_td_points)
-        + col("interceptions").fill_null(lit(0.0)) * lit(scoring.interception_points)
-        + col("fumbles_lost").fill_null(lit(0.0)) * lit(scoring.fumble_lost_points)
-        + col("fg_made").fill_null(lit(0.0)) * lit(scoring.fg_made_points)
-        + col("pat_made").fill_null(lit(0.0)) * lit(scoring.pat_made_points)
-        + col("td_returns").fill_null(lit(0.0)) * lit(scoring.return_td_points)
-        + col("two_pt_conv_made").fill_null(lit(0.0)) * lit(scoring.two_point_conversion_points)
-        // TODO: Figure out how to count fumble recovery TDs
-
-
-        // All the code below here is because my brother
-        // couldn't just pick standard scoring when starting
-        // a game with a bunch of family that hasn't played FF before.
-        // A true jerk move. There, I said it.
-
-        // Passing bonuses
-        + col("passing_50yd_td").fill_null(lit(0.0)) * lit(scoring.passing_td_50yd_bonus)
-        + when(col("passing_yards").gt(lit(300.0)))
-            .then(lit(scoring.passing_300yd_bonus))
-            .otherwise(lit(0.0))
-        + when(col("passing_yards").gt(lit(400.0)))
-            .then(lit(scoring.passing_400yd_bonus))
-            .otherwise(lit(0.0))
-        // Rushing bonuses
-        + col("rushing_50yd_td").fill_null(lit(0.0)) * lit(scoring.rushing_td_50yd_bonus)
-        + when(col("rushing_yards").gt(lit(100.0)))
-            .then(lit(scoring.rushing_100yd_bonus))
-            .otherwise(lit(0.0))
-        + when(col("rushing_yards").gt(lit(200.0)))
-            .then(lit(scoring.rushing_200yd_bonus))
-            .otherwise(lit(0.0))
-        // Receiving bonuses
-        + col("receiving_50yd_td").fill_null(lit(0.0)) * lit(scoring.receiving_td_50yd_bonus)
-        + when(col("receiving_yards").gt(lit(100.0)))
-            .then(lit(scoring.receiving_100yd_bonus))
-            .otherwise(lit(0.0))
-        + when(col("receiving_yards").gt(lit(200.0)))
-            .then(lit(scoring.receiving_200yd_bonus))
-            .otherwise(lit(0.0))
-        // Kicking bonuses
-        + col("fg_40plus_made").fill_null(lit(0.0)) * lit(scoring.fg_made_40yd_bonus)
-        + col("fg_50plus_made").fill_null(lit(0.0)) * lit(scoring.fg_made_50yd_bonus)
 }
