@@ -1,29 +1,34 @@
-**Architectural direction.** These are the intended boundaries for the evolving
-product; the current project remains an early data-analysis CLI.
-Every boundary and technology choice is replaceable on merit. Compatibility
-with previous architecture or interfaces is never a constraint.
+**One decision core.** The Rust library owns league rules, identities, scoring,
+roster and draft actions, evidence, strategy evaluation, and historical replay.
+The analysis CLI, management CLI, and Axum API call the same operations. The
+SvelteKit/Bun/TypeScript app provides the human decision board.
 
-**A shared decision core.** League rules, available evidence, rosters, opponents,
-and user objectives feed one model of the decision. Human and agent experiences
-use this core to compare alternatives and understand their consequences.
+**Prepare before the clock.** Source adapters retain hashed raw snapshots and
+normalize timestamped inputs. Analysis indexes available evidence and reuses
+lineup work across candidates. Draft search, sorting, and assignment feedback
+run locally; persistence and revised analysis follow asynchronously.
 
-**Preparation runs ahead of the clock.** Collect and reconcile evidence
-continuously, retaining when it was known. Prepare reusable analysis before
-draft picks and weekly deadlines. New information updates the affected decisions;
-deeper exploration can continue while a useful answer is already available.
+**State has provenance.** Canonical player IDs survive team and jersey changes;
+team-number shorthands describe current identities only. Atomic commands carry
+retry IDs, expected revisions, sources, effective times, and recorded times.
+An ordered event history preserves acquisitions, lineups, draft corrections,
+and trades. A local file store serializes concurrent writers and publishes
+complete revisions atomically.
 
-**Experiences built for each audience.** Human tools support scanning, exploring,
-comparing, and acting. Agent tools expose the full capability set through
-structured operations that compose into independent workflows. Both preserve
-the same identities, assumptions, evidence, and action semantics.
+**Evidence has a clock.** Projection targets are distinct from when information
+became available. Replay reconstructs knowledge at each cutoff, chooses a
+lineup, then evaluates later outcomes separately. Missing projections and
+unsupported scoring categories remain unavailable. Strategy estimates expose
+assumptions; they do not imply demonstrated championship gains.
 
-**Analysis and action have distinct lifecycles.** Explore scenarios without
-changing a roster. When an action is requested, apply current league constraints
-and return its actual outcome. External league systems and data providers connect
-at the boundary so their behavior does not define the decision model.
+**Interfaces serve both audiences.** Humans scan compact rankings, compare
+teams, capture draft picks, repair history, and plan moves. Agents discover the
+same capabilities through JSON commands and HTTP, including batch operations,
+scenario evaluation, export, and replay. Raw data remains directly queryable
+with DuckDB outside the product CLI. Compact browser responses keep bulk
+research evidence off the interactive path; complete exports preserve it.
 
-**Measure → trace → decide.** Performance measurements and historical strategy
-evaluations connect results to the evidence, assumptions, and work that produced
-them. Preserve alternatives, chosen actions, and outcomes so humans and agents
-can reproduce comparisons and explain changes. Decision runes capture the
-resulting choices and the evidence that would justify revisiting them.
+**Measure → trace → decide.** Release benchmarks measure analysis, serialization,
+persistence, latency, and memory. Historical scoring reconciliation and temporal
+regression tests protect decision meaning. Reproducible evidence and choices
+live in runes, and every architectural boundary remains replaceable on merit.

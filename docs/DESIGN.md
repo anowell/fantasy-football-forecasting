@@ -43,3 +43,16 @@ measured difference, and uncertainty, with a path to the underlying trace.
 Include latency and memory in performance comparisons and historical outcomes
 in strategy comparisons. Give humans a readable explanation and agents the
 structured evidence. Capture the choice and rationale in a decision rune.
+
+**Draft capture.** Keep the player pool and team buttons at hand, with search,
+position filters, sortable strategy columns, a switchable roster panel, and a
+position-run view. Local feedback is immediate. Pending edits remain visible
+and survive reloads; conflicts require an explicit retry or correction. Locked
+mode follows draft and roster rules; unlocked mode supports skipped picks and
+later repair without discarding provenance.
+
+**Analysis and moves.** Separate projected starting value from bench totals and
+observed results. Show unavailable evidence, source age, and strategy assumptions
+near the result. Compare waivers and every trade participant before recording a
+move; add/drop packages and multi-party trades are atomic. Team settings and
+strategy metadata feed every view rather than creating special-case rankings.
