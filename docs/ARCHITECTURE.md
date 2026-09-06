@@ -1,5 +1,7 @@
 **Architectural direction.** These are the intended boundaries for the evolving
 product; the current project remains an early data-analysis CLI.
+Every boundary and technology choice is replaceable on merit. Compatibility
+with previous architecture or interfaces is never a constraint.
 
 **A shared decision core.** League rules, available evidence, rosters, opponents,
 and user objectives feed one model of the decision. Human and agent experiences

@@ -18,3 +18,10 @@ When a choice is ambiguous, measure the competing options. Follow
 outcomes to their causes, inputs, and assumptions, and record the evidence,
 tradeoffs, and choice in a decision rune.
 Keep measurements reproducible so later changes can be compared with a baseline.
+
+**Nothing is sacred.** Everything competes on merit: designs, architectures,
+interfaces, implementations, tools, and strategies. Anything can be broken,
+discarded, or replaced by something better. Compatibility is never a requirement
+or a reason to retain an inferior approach. Existing investment and familiarity
+earn no preference. Use evidence to choose the best option, and revisit the
+choice when a stronger one emerges.

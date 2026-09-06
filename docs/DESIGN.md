@@ -1,7 +1,9 @@
 **Tempo — a live decision board.** The experience takes its rhythm from a
 no-huddle offense: see the field, compare the options, make the play. It applies
 the [project principles](PRINCIPLES.md): blazing fast, human and agent design,
-and measure everything.
+measure everything, and nothing is sacred. Tempo itself is replaceable if a
+better design serves those principles; existing patterns and compatibility
+carry no preference.
 
 **The look.** Use an ink-dark field, crisp light text, and restrained yard-line
 dividers. Electric lime marks the recommended move; amber marks a decision that
