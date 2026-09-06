@@ -1,20 +1,68 @@
 import { writable } from 'svelte/store';
-import type { Action, CommandRequest, LeagueState, LeagueEvent, Strategy } from './types';
+import type {
+  Action,
+  CommandRequest,
+  DraftPick,
+  LeagueState,
+  LeagueEvent,
+  Strategy,
+} from './types';
 
-export function nextPick(state: LeagueState) {
-  const pick = Math.max(0, ...state.draft.map((p) => p.pick)) + 1;
+export function draftTurn(state: LeagueState, pick: number) {
   const order = state.config.draft_order.length
     ? state.config.draft_order
     : state.config.teams.map((t) => t.id);
   const round = Math.floor((pick - 1) / Math.max(1, order.length)) + 1;
   const offset = (pick - 1) % Math.max(1, order.length);
+  const team = order[state.config.snake && round % 2 === 0 ? order.length - 1 - offset : offset];
+  return { pick, round, position: offset + 1, team };
+}
+
+export function nextPick(state: LeagueState) {
+  const turn = draftTurn(state, Math.max(0, ...state.draft.map((p) => p.pick)) + 1);
   const complete =
     state.config.draft_locked &&
-    pick > order.length * (state.config.starters.length + state.config.bench_slots);
-  const team = complete
-    ? undefined
-    : order[state.config.snake && round % 2 === 0 ? order.length - 1 - offset : offset];
-  return { pick, round, position: offset + 1, team };
+    turn.pick >
+      state.config.teams.length * (state.config.starters.length + state.config.bench_slots);
+  return { ...turn, team: complete ? undefined : turn.team };
+}
+
+export function draftRoundSlots(state: LeagueState, round: number) {
+  const teams = state.config.draft_order.length || state.config.teams.length;
+  const assignments = new Map(state.draft.map((pick) => [pick.pick, pick]));
+  return Array.from({ length: teams }, (_, index) => {
+    const turn = draftTurn(state, (round - 1) * teams + index + 1);
+    return { ...turn, selection: assignments.get(turn.pick) };
+  }).filter((slot) => slot.pick <= 10000);
+}
+
+export function draftRoundCount(state: LeagueState) {
+  const teams = Math.max(1, state.config.draft_order.length || state.config.teams.length);
+  return Math.max(
+    1,
+    state.config.starters.length + state.config.bench_slots,
+    Math.ceil(Math.max(0, ...state.draft.map((pick) => pick.pick)) / teams),
+  );
+}
+
+function updateDraftLinks(state: LeagueState, before: DraftPick[]) {
+  const oldByPlayer = new Map(before.map((pick) => [pick.player_id, pick]));
+  const newByPlayer = new Map(state.draft.map((pick) => [pick.player_id, pick]));
+  state.rosters = state.rosters.flatMap((entry) => {
+    const old = oldByPlayer.get(entry.player_id);
+    if (!old || entry.draft_pick !== old.pick) return [entry];
+    const updated = newByPlayer.get(entry.player_id);
+    if (!updated) return [];
+    return [
+      {
+        ...entry,
+        draft_pick: updated.pick,
+        team_id: updated.team_id,
+        slot: entry.team_id === updated.team_id ? entry.slot : null,
+      },
+    ];
+  });
+  state.draft.sort((left, right) => left.pick - right.pick);
 }
 
 // Immediate presentation of commands; Rust remains authoritative for validation.
@@ -70,6 +118,36 @@ export function optimistic(state: LeagueState, command: CommandRequest): LeagueS
   if (a.action === 'remove_pick') {
     s.rosters = s.rosters.filter((r) => r.draft_pick !== a.pick);
     s.draft = s.draft.filter((p) => p.pick !== a.pick);
+  }
+  if (
+    a.action === 'insert_draft_slot' ||
+    a.action === 'remove_draft_slot' ||
+    a.action === 'move_pick'
+  ) {
+    const before = s.draft;
+    const shift = (entry: DraftPick, pick: number) => ({
+      ...entry,
+      pick,
+      team_id: draftTurn(s, pick).team ?? entry.team_id,
+    });
+    if (a.action === 'insert_draft_slot') {
+      s.draft = before.map((entry) =>
+        entry.pick >= a.pick ? shift(entry, entry.pick + 1) : entry,
+      );
+    } else if (a.action === 'remove_draft_slot') {
+      s.draft = before
+        .filter((entry) => entry.pick !== a.pick)
+        .map((entry) => (entry.pick > a.pick ? shift(entry, entry.pick - 1) : entry));
+    } else if (a.from !== a.to && before.some((entry) => entry.pick === a.from)) {
+      s.draft = before.map((entry) =>
+        entry.pick === a.from
+          ? shift(entry, a.to)
+          : entry.pick === a.to
+            ? shift(entry, a.from)
+            : entry,
+      );
+    }
+    updateDraftLinks(s, before);
   }
   if (a.action === 'correct_pick') {
     const previous = s.draft.some((p) => p.player_id === a.player),

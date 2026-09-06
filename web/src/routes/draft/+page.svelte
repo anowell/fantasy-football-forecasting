@@ -3,6 +3,7 @@
   import { matches, number, queryString } from '$lib/search';
   import PlayerName from '$lib/PlayerName.svelte';
   import RosterPanel from '$lib/RosterPanel.svelte';
+  import DraftHistory from '$lib/DraftHistory.svelte';
   import type { DraftBoard } from '$lib/analysis';
   import Evidence from '$lib/Evidence.svelte';
   import type { Player } from '$lib/types';
@@ -14,11 +15,6 @@
   let showAssigned = $state(false);
   let sort = $state('');
   let descending = $state(true);
-  let correction = $state(false);
-  let pick = $state(1);
-  let correctionTeam = $state('');
-  let correctionPlayer = $state('');
-  let correctionReason = $state('');
   let board = $state<DraftBoard | null>(null);
   let analysisError = $state('');
   let boardRevision = $state(-1);
@@ -102,15 +98,6 @@
     );
     capturePick = null;
   }
-  function correct() {
-    if (!correctionTeam || !correctionPlayer) return;
-    league.enqueue(
-      { action: 'correct_pick', pick, team: correctionTeam, player: correctionPlayer },
-      'draft',
-      correctionReason || null,
-    );
-    correction = false;
-  }
   $effect(() => {
     const revision = snapshot.revision;
     const team = myTeam;
@@ -148,13 +135,8 @@
           action: 'configure',
           config: { ...snapshot.config, draft_locked: !snapshot.config.draft_locked },
         })}>{snapshot.config.draft_locked ? '● Locked' : '◇ Unlocked'}</button
-    ><button
-      onclick={() => {
-        correction = !correction;
-        pick = turn.pick;
-        correctionTeam = turn.team ?? '';
-      }}>Correct a pick</button
     >
+    <a class="history-jump" href="#draft-history-title">Draft history ↓</a>
   </div>
 </div>
 <div class="callout">
@@ -191,47 +173,6 @@
       >{#if capturePick}<button onclick={() => (capturePick = null)}>Reset next pick</button>{/if}
     </div>
   </div>{/if}
-{#if correction}<section class="panel panel-body section-gap" style="margin-bottom:20px">
-    <h2>Correct the draft record</h2>
-    {#if snapshot.config.draft_locked}<p class="amber">
-        Unlock the draft to insert, move or remove a pick.
-      </p>{/if}
-    <div class="form-grid">
-      <label>Overall pick<input type="number" min="1" bind:value={pick} /></label><label
-        >Team<select bind:value={correctionTeam}
-          ><option value="">Choose team</option>{#each snapshot.config.teams as t}<option
-              value={t.id}>{t.name}</option
-            >{/each}</select
-        ></label
-      ><label
-        >Player<select bind:value={correctionPlayer}
-          ><option value="">Choose player</option
-          >{#each Object.values(snapshot.players).toSorted( (a, b) => a.name.localeCompare(b.name) ) as p}<option
-              value={p.id}>{p.name} · {p.position} · {p.nfl_team}</option
-            >{/each}</select
-        ></label
-      ><label
-        >Reason<input
-          bind:value={correctionReason}
-          placeholder="Missed pick, wrong team, correction…"
-        /></label
-      >
-    </div>
-    <div class="action-row">
-      <button
-        class="danger"
-        disabled={snapshot.config.draft_locked}
-        onclick={() => {
-          league.enqueue({ action: 'remove_pick', pick }, 'draft', correctionReason || null);
-          correction = false;
-        }}>Remove this pick</button
-      ><button
-        class="primary"
-        disabled={snapshot.config.draft_locked || !correctionTeam || !correctionPlayer}
-        onclick={correct}>Save correction</button
-      >
-    </div>
-  </section>{/if}
 <div class="board-layout">
   <div class="board-main">
     <section class="panel">
@@ -336,8 +277,13 @@
           </p>{/each}{:else}<p>Prepared rankings will appear when evidence is available.</p>{/if}
     </details>
   </div>
-  <RosterPanel
-    {snapshot}
-    points={Object.fromEntries(board?.players.map((p) => [p.player.id, p.projected_points]) ?? [])}
-  />
+  <div class="draft-sidebar">
+    <DraftHistory {snapshot} />
+    <RosterPanel
+      {snapshot}
+      points={Object.fromEntries(
+        board?.players.map((p) => [p.player.id, p.projected_points]) ?? [],
+      )}
+    />
+  </div>
 </div>

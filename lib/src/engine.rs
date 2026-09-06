@@ -604,6 +604,55 @@ fn apply_action(
             }
             draft_assign(state, team, player, pick, effective_at, validate)?;
         }
+        Action::InsertDraftSlot { pick } => {
+            validate_draft_repair(state, &[*pick], validate)?;
+            if state
+                .draft
+                .iter()
+                .any(|p| p.pick >= *pick && p.pick == 10000)
+            {
+                return Err(invalid("Inserting a slot would exceed draft pick 10000"));
+            }
+            let mapping = state
+                .draft
+                .iter()
+                .filter(|p| p.pick >= *pick)
+                .map(|p| (p.pick, Some(p.pick + 1)))
+                .collect();
+            remap_draft(state, &mapping)?;
+        }
+        Action::RemoveDraftSlot { pick } => {
+            validate_draft_repair(state, &[*pick], validate)?;
+            let mapping = state
+                .draft
+                .iter()
+                .filter(|p| p.pick >= *pick)
+                .map(|p| {
+                    (
+                        p.pick,
+                        if p.pick == *pick {
+                            None
+                        } else {
+                            Some(p.pick - 1)
+                        },
+                    )
+                })
+                .collect();
+            remap_draft(state, &mapping)?;
+        }
+        Action::MovePick { from, to } => {
+            validate_draft_repair(state, &[*from, *to], validate)?;
+            if !state.draft.iter().any(|p| p.pick == *from) {
+                return Err(invalid("No player occupies the source draft slot"));
+            }
+            if from != to {
+                let mut mapping = BTreeMap::from([(*from, Some(*to))]);
+                if state.draft.iter().any(|p| p.pick == *to) {
+                    mapping.insert(*to, Some(*from));
+                }
+                remap_draft(state, &mapping)?;
+            }
+        }
         Action::CorrectPick { pick, team, player } => {
             if *pick == 0 || *pick > 10000 {
                 return Err(invalid("Draft pick must be between 1 and 10000"));
@@ -660,6 +709,67 @@ fn apply_action(
     }
     Ok(())
 }
+fn validate_draft_repair(state: &LeagueState, picks: &[u32], validate: bool) -> Result<()> {
+    if validate && state.config.draft_locked {
+        return Err(invalid("Unlock draft to repair draft slots"));
+    }
+    if picks.iter().any(|pick| !(1..=10000).contains(pick)) {
+        return Err(invalid("Draft pick must be between 1 and 10000"));
+    }
+    if state.config.draft_order.is_empty() {
+        return Err(invalid(
+            "Configure teams and draft order before repairing slots",
+        ));
+    }
+    Ok(())
+}
+
+fn remap_draft(state: &mut LeagueState, mapping: &BTreeMap<u32, Option<u32>>) -> Result<()> {
+    let mut draft = Vec::with_capacity(state.draft.len());
+    let mut acquisitions = BTreeMap::new();
+    for original in &state.draft {
+        match mapping.get(&original.pick) {
+            None => draft.push(original.clone()),
+            Some(None) => {
+                acquisitions.insert(original.player_id.clone(), (original.pick, None));
+            }
+            Some(Some(destination)) => {
+                let turn = draft_turn(state, *destination)
+                    .ok_or_else(|| invalid("No scheduled team for draft slot"))?;
+                acquisitions.insert(
+                    original.player_id.clone(),
+                    (original.pick, Some((*destination, turn.team_id.clone()))),
+                );
+                draft.push(DraftPick {
+                    pick: *destination,
+                    player_id: original.player_id.clone(),
+                    team_id: turn.team_id,
+                });
+            }
+        }
+    }
+    state.rosters.retain_mut(|entry| {
+        let Some((old_pick, replacement)) = acquisitions.get(&entry.player_id) else {
+            return true;
+        };
+        if entry.draft_pick != Some(*old_pick) {
+            return true;
+        }
+        let Some((pick, team)) = replacement else {
+            return false;
+        };
+        if entry.team_id != *team {
+            entry.slot = None;
+        }
+        entry.team_id = team.clone();
+        entry.draft_pick = Some(*pick);
+        true
+    });
+    draft.sort_by_key(|pick| pick.pick);
+    state.draft = draft;
+    Ok(())
+}
+
 fn draft_assign(
     state: &mut LeagueState,
     team: &str,

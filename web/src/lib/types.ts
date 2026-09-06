@@ -76,7 +76,10 @@ export type Action =
   | { action: 'trade'; transfers: Transfer[] }
   | { action: 'draft'; team: string; player: string; pick: number | null }
   | { action: 'correct_pick'; pick: number; team: string; player: string }
-  | { action: 'remove_pick'; pick: number };
+  | { action: 'remove_pick'; pick: number }
+  | { action: 'insert_draft_slot'; pick: number }
+  | { action: 'remove_draft_slot'; pick: number }
+  | { action: 'move_pick'; from: number; to: number };
 export interface Transfer {
   player: string;
   from: string;

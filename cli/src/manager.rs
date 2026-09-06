@@ -78,6 +78,19 @@ enum Command {
 }
 #[derive(Subcommand)]
 enum Draft {
+    /// Insert an empty slot and shift following picks later.
+    InsertSlot {
+        pick: u32,
+    },
+    /// Remove a slot and shift following picks earlier.
+    RemoveSlot {
+        pick: u32,
+    },
+    /// Move to an empty slot or swap with its occupant.
+    Move {
+        from: u32,
+        to: u32,
+    },
     Pick {
         assignment: String,
         #[arg(long)]
@@ -211,6 +224,12 @@ fn run(args: &Args) -> fff::Result<()> {
             transfers: transfers.clone(),
         },
         Command::Draft(draft) => match draft {
+            Draft::InsertSlot { pick } => Action::InsertDraftSlot { pick: *pick },
+            Draft::RemoveSlot { pick } => Action::RemoveDraftSlot { pick: *pick },
+            Draft::Move { from, to } => Action::MovePick {
+                from: *from,
+                to: *to,
+            },
             Draft::Pick { assignment, pick } => {
                 let (team, player) = pair(assignment)?;
                 Action::Draft {

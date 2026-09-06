@@ -221,8 +221,10 @@ pub fn schema() -> Value {
             {"action":"trade","transfers":[{"player":"id","from":"team","to":"other"}]},
             {"action":"batch","actions":[{"action":"drop","team":"team","player":"outgoing"},{"action":"add","team":"team","player":"incoming","slot":null,"source":"waivers"}]},
             {"action":"draft","team":"team","player":"id","pick":null},
+            {"action":"insert_draft_slot","pick":1}, {"action":"remove_draft_slot","pick":1}, {"action":"move_pick","from":1,"to":2},
             {"action":"correct_pick","pick":1,"team":"team","player":"id"}, {"action":"remove_pick","pick":1}
         ],
+        "draft_repairs":"insert_draft_slot shifts occupied picks at/after pick later; remove_draft_slot deletes the occupant and shifts later picks earlier; move_pick moves to a hole or swaps occupants. All require draft unlocked and indices 1–10000. Affected pick teams follow the draft schedule; subsequent roster acquisitions and drops are preserved. remove_pick only clears a slot. correct_pick assigns a player to a slot.",
         "batch_limits":"1–100 add/drop/set_slot/trade actions; final roster is validated atomically",
         "roster_slots":"slot=null means bench or not yet assigned to a starter slot. Total capacity is starters plus bench_slots; draft picks begin unassigned. Locked starter assignments enforce eligibility and one player per slot.",
         "default_config":fff::LeagueConfig::default(),

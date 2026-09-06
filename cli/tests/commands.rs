@@ -189,3 +189,26 @@ fn omitted_view_week_uses_known_evidence_and_search_accepts_no_terms() {
         assert_eq!(result.as_array().unwrap().len(), 3);
     }
 }
+
+#[test]
+fn draft_slot_repair_commands_share_the_durable_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("league.json");
+    let store = seeded_store(&path, vec![]);
+    let run = |args: &[&str]| cli(&path, env!("CARGO_BIN_EXE_fffmgr"), args);
+    success(run(&["draft", "pick", "a/sea1"]));
+    success(run(&["draft", "pick", "a/sea2"]));
+    let before = store.read().unwrap();
+    assert!(!run(&["draft", "insert-slot", "1"]).status.success());
+    assert_eq!(store.read().unwrap(), before);
+    success(run(&["unlock", "draft"]));
+    success(run(&["draft", "insert-slot", "1"]));
+    success(run(&["draft", "move", "2", "3"]));
+    success(run(&["draft", "remove-slot", "2"]));
+    let state = store.read().unwrap().state;
+    assert_eq!(state.draft.len(), 1);
+    assert_eq!(state.draft[0].pick, 2);
+    assert_eq!(state.draft[0].player_id, "p1");
+    assert_eq!(state.rosters.len(), 1);
+    assert_eq!(state.rosters[0].draft_pick, Some(2));
+}

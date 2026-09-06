@@ -253,6 +253,16 @@ pub enum Action {
         #[serde(default)]
         pick: Option<u32>,
     },
+    InsertDraftSlot {
+        pick: u32,
+    },
+    RemoveDraftSlot {
+        pick: u32,
+    },
+    MovePick {
+        from: u32,
+        to: u32,
+    },
     CorrectPick {
         pick: u32,
         team: String,

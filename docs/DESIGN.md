@@ -51,6 +51,13 @@ and survive reloads; conflicts require an explicit retry or correction. Locked
 mode follows draft and roster rules; unlocked mode supports skipped picks and
 later repair without discarding provenance.
 
+**Draft repair.** Navigate the draft by round, with a team icon, overall pick
+number, and player in each slot. Removing a player leaves a slot to refill with
+fuzzy search. Moving a pick into an occupied slot swaps the players. Keep slot
+insertion and deletion in the slot menu, with their effect on subsequent picks
+and team assignments stated beside the action. Repairs preserve later roster
+moves and remain visible while saving.
+
 **Analysis and moves.** Separate projected starting value from bench totals and
 observed results. Show unavailable evidence, source age, and strategy assumptions
 near the result. Compare waivers and every trade participant before recording a

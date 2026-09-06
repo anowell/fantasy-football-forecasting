@@ -11,6 +11,10 @@
   function description(e: LeagueEvent) {
     if (e.summary) return e.summary;
     const a = e.action;
+    if (a.action === 'move_pick') return `Move / swap pick ${a.from} → ${a.to}`;
+    if (a.action === 'insert_draft_slot') return `Insert slot before pick ${a.pick}`;
+    if (a.action === 'remove_draft_slot') return `Remove slot ${a.pick}`;
+    if (a.action === 'remove_pick') return `Remove player at pick ${a.pick}`;
     if ('player' in a)
       return `${a.action.replaceAll('_', ' ')} · ${snapshot.players[a.player]?.name ?? a.player}${'team' in a ? ` → ${a.team}` : ''}`;
     if (a.action === 'trade')

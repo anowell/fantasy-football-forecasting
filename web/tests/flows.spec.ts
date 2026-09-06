@@ -14,11 +14,8 @@ test('draft supports instant assignment, team lock, local filters, correction an
   await expect(page.getByRole('button', { name: 'Draft Drake Maye to Foxes' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Draft Kenneth Walker to Foxes' })).toHaveCount(0);
   await page.getByRole('button', { name: '● Locked', exact: true }).click();
-  await page.getByRole('button', { name: 'Correct a pick' }).click();
-  await page.getByLabel('Overall pick', { exact: true }).fill('1');
-  await page.getByRole('combobox', { name: 'Team', exact: true }).selectOption('owl');
-  await page.getByRole('combobox', { name: 'Player', exact: true }).selectOption('allen');
-  await page.getByRole('button', { name: 'Save correction' }).click();
+  await page.getByRole('button', { name: 'Move pick 1', exact: true }).click();
+  await page.getByRole('button', { name: 'Move to pick 3', exact: true }).click();
   await expect.poll(() => h.snapshot.draft[0].team_id).toBe('owl');
   await page.getByRole('button', { name: 'By position', exact: true }).click();
   await expect(page.locator('.roster-panel').getByText('Josh Allen')).toBeVisible();
@@ -35,6 +32,7 @@ test('offline assignments survive reload and resume without losing local intent'
   await expect(page.getByText('Pending changes are retained.')).toBeVisible();
   await page.reload();
   await expect(page.locator('.roster-panel').getByText('Josh Allen')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
   h.offline = false;
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect.poll(() => h.snapshot.draft.length).toBe(1);
