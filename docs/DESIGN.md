@@ -1,0 +1,43 @@
+**Tempo — a live decision board.** The experience takes its rhythm from a
+no-huddle offense: see the field, compare the options, make the play. It applies
+the [project principles](PRINCIPLES.md): blazing fast, human and agent design,
+and measure everything.
+
+**The look.** Use an ink-dark field, crisp light text, and restrained yard-line
+dividers. Electric lime marks the recommended move; amber marks a decision that
+needs attention. Pair color with words and symbols. Compact rows and aligned,
+tabular numbers make alternatives easy to compare. Keep type readable and focus
+states obvious. Motion should explain a change and respect reduced-motion
+preferences; it should never delay a decision.
+
+**The human rhythm.** Lead with the choice, its expected advantage, the strongest
+alternative, and the deadline. Put uncertainty and data age beside the result.
+Keep evidence and assumptions one step away. Offer direct selection, keyboard
+navigation, and quick scenario comparisons without losing the current board.
+Show what changed when new information arrives, preserving the user's focus.
+
+**The agent rhythm.** Expose discoverable operations with explicit inputs,
+structured results, stable identities, and clear errors. Every human capability
+must have an agent-accessible equivalent; agents should not need to interpret
+screens or conversational prose to operate the product. Support batch comparison,
+scenario exploration, change notifications, and resumable long-running work.
+Make actions explicit about their effects and safe to retry. These interfaces
+should serve a single tool call and a larger autonomous workflow equally well.
+
+**The voice.** Use short, concrete verbs: Compare, Draft, Start, Claim, Trade.
+Explain a recommendation with the difference it makes: “Adds 2.1 projected
+points; costs our last bench slot.” Label estimates and incomplete work plainly.
+Use football language when it clarifies the decision; keep decorative banter out
+of the critical path.
+
+**Speed in practice.** Make the common decision available immediately from
+prepared evidence. Acknowledge input promptly, preserve context, and reveal
+deeper analysis progressively. Show pending actions until their outcome is
+confirmed. Human speed means fewer steps and less reading; agent speed means
+fewer round trips and useful structured information per call.
+
+**Measure → trace → decide.** Make comparisons inspectable: show the baseline,
+measured difference, and uncertainty, with a path to the underlying trace.
+Include latency and memory in performance comparisons and historical outcomes
+in strategy comparisons. Give humans a readable explanation and agents the
+structured evidence. Capture the choice and rationale in a decision rune.

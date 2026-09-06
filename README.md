@@ -5,8 +5,12 @@
 
 This is mostly an attempt at having an unfair advantage in a FF league with my bro.
 
-The [2026 strategy assessment](docs/strategy-assessment-2026.md) evaluates draft and
-in-season strategies, league-size and scoring effects, data sources, and automation.
+Project direction lives in [Principles](docs/PRINCIPLES.md),
+[Architecture](docs/ARCHITECTURE.md), and [Design](docs/DESIGN.md).
+Research and detailed proposals live in rune docs:
+
+- `runes show fff-ha7` — 2026 fantasy strategy, league size, scoring, data, and automation.
+- `runes show fff-tfa` — opponent-aware drafting, transactions, and rivalry objectives.
 
 It's very exploratory/experimental currently. Some ideas that might get implemented:
 
