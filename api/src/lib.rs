@@ -27,6 +27,7 @@ pub fn router(path: impl Into<PathBuf>) -> Router {
         .route("/api/search", get(search))
         .route("/api/strategies", get(strategies))
         .route("/api/issues", get(issues))
+        .route("/api/data/sources", get(sources))
         .route("/api/schema", get(|| async { Json(fff_cli::schema()) }))
         .route("/api/analysis/board", get(board))
         .route("/api/analysis/view", get(view))
@@ -178,6 +179,7 @@ fn compact_event(event: &fff::Event) -> Value {
 read_handler!(search);
 read_handler!(strategies);
 read_handler!(issues);
+read_handler!(sources);
 read_handler!(board);
 read_handler!(view);
 read_handler!(team);
@@ -351,6 +353,49 @@ mod tests {
             "Full export must preserve every persisted value"
         );
         eprintln!("demo evidence rows={evidence_count}, full state bytes={complete_state_bytes}, compact snapshot bytes={}, full export bytes={}", serde_json::to_vec(&snapshot).unwrap().len(), serde_json::to_vec(&export).unwrap().len());
+    }
+
+    #[tokio::test]
+    async fn source_summary_matches_shared_dispatch_and_respects_cutoffs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("league.json");
+        let db = fff::demo::sized_database(4, 6);
+        fff::store::Store::new(&path)
+            .initialize(db.clone())
+            .unwrap();
+        let app = router(&path);
+        let (status, report) = json_response(
+            app.clone(),
+            "GET",
+            "/api/data/sources?season=2026&week=18",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let expected = fff_cli::read_operation(
+            &db,
+            "sources",
+            &AnalysisParams {
+                season: Some(2026),
+                week: Some(18),
+                as_of: report["as_of"].as_i64(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(report, expected);
+        assert_eq!(report["sources"][0]["weeks"], json!([18]));
+        assert_eq!(report["sources"][0]["players"], 6);
+        let cutoff = db.events.last().unwrap().recorded_at - 1;
+        let (status, before) = json_response(
+            app,
+            "GET",
+            &format!("/api/data/sources?as_of={cutoff}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(before["sources"], json!([]));
     }
 
     #[tokio::test]

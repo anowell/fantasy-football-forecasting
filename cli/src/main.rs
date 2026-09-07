@@ -116,6 +116,11 @@ enum Config {
 }
 #[derive(Subcommand)]
 enum Data {
+    /// List imported evidence sources and available weeks, including unscoreable rows.
+    Sources {
+        #[command(flatten)]
+        window: Window,
+    },
     /// Import timestamped players and evidence JSON; use - for stdin.
     Import { file: PathBuf },
     /// Export state plus event provenance as JSON.
@@ -276,6 +281,9 @@ fn run(args: &Args) -> fff::Result<()> {
             ))?)?
         }
         Command::Data(Data::Export) => return emit(&db, true),
+        Command::Data(Data::Sources { window }) => {
+            fff_cli::read_operation(&db, "sources", &window.params(&args.common))?
+        }
         Command::Data(Data::Demo | Data::Schema) => unreachable!(),
         Command::History => serde_json::to_value(&db.events)?,
         Command::Replay { team, file } => {

@@ -4,6 +4,7 @@ pub mod engine;
 pub mod model;
 pub mod replay;
 pub mod scoring;
+pub mod sources;
 pub mod store;
 
 pub use model::*;

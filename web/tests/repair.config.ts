@@ -4,7 +4,12 @@ const port = 5194;
 const benchmark = !!process.env.FFF_REPAIR_BENCHMARK;
 export default defineConfig({
   testDir: '.',
-  testMatch: ['flows.spec.ts', 'draft-repair.spec.ts', 'draft-repair-performance.spec.ts'],
+  testMatch: [
+    'flows.spec.ts',
+    'draft-repair.spec.ts',
+    'sources.spec.ts',
+    'draft-repair-performance.spec.ts',
+  ],
   fullyParallel: false,
   workers: 1,
   use: {

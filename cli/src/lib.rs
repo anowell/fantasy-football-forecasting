@@ -202,6 +202,7 @@ pub fn schema() -> Value {
         "endpoints": [
             {"method":"GET","path":"/api/snapshot","response":"LeagueState with evidence omitted (empty array); use /api/export for raw data"}, {"method":"GET","path":"/api/export","response":"complete Database"}, {"method":"GET","path":"/api/events","query":["after"],"response":"Compact events; import arrays empty, player_count/evidence_count and summary included. Full canonical history: /api/export"},
             {"method":"GET","path":"/api/search","query":["q"]}, {"method":"GET","path":"/api/strategies"}, {"method":"GET","path":"/api/issues"},
+            {"method":"GET","path":"/api/data/sources","query":["season","week","as_of"],"response":"SourceReport: revision, as_of, sources grouped by source/kind/season with weeks, players, records, earliest_known_at, latest_known_at, latest_effective_at. Omitted season includes all seasons. Counts include eligible revisions and unscoreable rows."},
             {"method":"GET","path":"/api/analysis/view","query":["season","week","as_of"]},
             {"method":"GET","path":"/api/analysis/board","query":["season","week","as_of","team","strategy","projection_source"]},
             {"method":"GET","path":"/api/analysis/team","query":["season","week","as_of","team"]},
@@ -233,6 +234,7 @@ pub fn schema() -> Value {
         "import_example":{"players":[{"id":"00-example","name":"Example Player","nfl_team":"SEA","number":32,"position":"RB","status":"active","bye_week":9}],"evidence":[{"player_id":"00-example","season":2026,"week":1,"kind":"projection","source":"your-provider","known_at":1788652800_i64,"effective_at":1788652800_i64,"stats":{"rushing_yards":75.0,"rushing_tds":0.5},"points":null,"opportunity":15.0,"unavailable_stats":[]}]},
         "stat_fields":fff::StatLine::schema(),
         "unavailable_stats":"List StatLine field names the provider cannot supply. Analysis rejects scoring that needs unavailable components; missing data is not zero.",
+        "source_summary":"fff data sources [--season YEAR] [--week WEEK] [--as-of UNIX]. known_at records evidence availability/import time; effective_at records projection issue/valid-from time or actual observation time. Both must be at or before the cutoff. Player counts are distinct; record counts include revisions. Timestamps do not imply a provider publication date.",
         "bonus_counts":"Bonus fields are explicit counts for actuals and expected counts/probabilities for projections. Never apply yardage thresholds to mean projected yards. Long-TD counts use inclusive league thresholds.",
         "raw_quickstart":{"export":"fff --json data export > league.json","duckdb":"SELECT p.key AS player_id, p.value FROM read_json_auto('league.json', maximum_object_size=268435456) AS db, LATERAL json_each(to_json(db.state.players)) AS p;","keys":{"players":"canonical provider ID","evidence":"player_id + season + week + kind + source + known_at","events":"revision, unique command id"},"time":"All times are Unix UTC seconds. known_at is when evidence was available; projection effective_at is its issue/valid-from time, not future kickoff. Actual effective_at is the observed event time. Exported corrected actuals do not prove historical availability.","points":"points must already use this league's scoring. Prefer stats for rescoring; never import ranking/ECR as points."}
     })
@@ -259,6 +261,12 @@ pub fn read_operation(
     let state = state_at(db, params.as_of)?;
     let query = params.query(&state);
     let result = match operation {
+        "sources" => serde_json::to_value(fff::sources::data_sources(
+            &state,
+            params.season,
+            params.week,
+            query.as_of,
+        ))?,
         "snapshot" => serde_json::to_value(&state)?,
         "issues" => serde_json::to_value(fff::engine::issues(&state))?,
         "search" => serde_json::to_value(fff::engine::search(
@@ -405,6 +413,39 @@ pub fn replay_operation(db: &Database, team: &str, queries: &[Query]) -> fff::Re
 }
 
 fn human_analysis(value: &Value) -> bool {
+    if let Some(sources) = value.get("sources").and_then(Value::as_array) {
+        println!(
+            "Imported sources · cutoff {} · revision {}",
+            scalar(&value["as_of"]),
+            scalar(&value["revision"])
+        );
+        if sources.is_empty() {
+            println!("No imported evidence was available at this cutoff.");
+        }
+        for source in sources {
+            let weeks = source["weeks"]
+                .as_array()
+                .map(|weeks| weeks.iter().map(scalar).collect::<Vec<_>>().join(", "))
+                .unwrap_or_default();
+            println!(
+                "{} · {} · season {} · weeks {} · {} players · {} records",
+                scalar(&source["source"]),
+                scalar(&source["kind"]),
+                scalar(&source["season"]),
+                weeks,
+                scalar(&source["players"]),
+                scalar(&source["records"])
+            );
+            println!(
+                "  First/last known: {} / {} · latest effective: {}",
+                scalar(&source["earliest_known_at"]),
+                scalar(&source["latest_known_at"]),
+                scalar(&source["latest_effective_at"])
+            );
+        }
+        println!("Times are Unix UTC seconds. Known means evidence availability/import; effective means projection valid-from or actual observation. Records include revisions and unscoreable rows.");
+        return true;
+    }
     if value.get("revision").is_some() && value.get("config").is_some() {
         println!(
             "Saved revision {} · {} players · {} roster entries.",

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { league, message } from '$lib/league';
+  import DataSources from '$lib/DataSources.svelte';
   import type { LeagueConfig, Player, Evidence } from '$lib/types';
   let draft = $state<LeagueConfig | null>(null);
   let error = $state('');
@@ -233,7 +234,8 @@
       </div>
     </section>
   </div>{/if}
-<section class="panel section-gap">
+<DataSources season={snapshot.config.season} revision={snapshot.revision} />
+<section id="import-data" class="panel section-gap">
   <div class="panel-head">
     <h2>Import players & evidence</h2>
     <a href="/api/schema" target="_blank" rel="noreferrer">Data schema ↗</a>

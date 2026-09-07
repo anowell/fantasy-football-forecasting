@@ -1,6 +1,42 @@
 use std::process::Command;
 
 #[test]
+fn data_sources_support_cli_filters_and_historical_import_cutoffs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("league.json");
+    let db = fff::demo::sized_database(4, 6);
+    fff::store::Store::new(&path)
+        .initialize(db.clone())
+        .unwrap();
+    let report = success(cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &["data", "sources", "--season", "2026", "--week", "18"],
+    ));
+    assert_eq!(report["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(report["sources"][0]["weeks"], serde_json::json!([18]));
+    assert_eq!(report["sources"][0]["players"], 6);
+    assert_eq!(report["sources"][0]["records"], 6);
+    let cutoff = (db.events.last().unwrap().recorded_at - 1).to_string();
+    let before_import = success(cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &["--as-of", &cutoff, "data", "sources"],
+    ));
+    assert_eq!(before_import["sources"], serde_json::json!([]));
+    let text = Command::new(env!("CARGO_BIN_EXE_fff"))
+        .arg("--store")
+        .arg(&path)
+        .args(["data", "sources"])
+        .output()
+        .unwrap();
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("Known means evidence availability/import"));
+    assert!(text.contains("Records include revisions and unscoreable rows"));
+}
+
+#[test]
 fn manager_and_analysis_share_store_and_structured_contract() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("league.json");
