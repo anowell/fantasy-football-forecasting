@@ -29,7 +29,10 @@ test('history browses reversed and empty rounds while locked, then enables editi
 }) => {
   await mock(page, history());
   await page.goto('/draft');
-  await expect(page.getByRole('heading', { name: 'Draft history', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Draft history', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await expect(
     page.getByRole('button', { name: 'Remove player at pick 1', exact: true }),
   ).toBeDisabled();
@@ -48,10 +51,63 @@ test('history browses reversed and empty rounds while locked, then enables editi
   await expect(
     page.getByRole('button', { name: 'Add player at pick 11', exact: true }),
   ).toBeEnabled();
-  await page.getByRole('button', { name: 'Expand history', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Collapse history', exact: true })).toHaveAttribute(
-    'aria-expanded',
-    'true',
+  await expect(page.getByRole('button', { name: /Expand history|Collapse history/ })).toHaveCount(
+    0,
+  );
+});
+
+test('sidebar keyboard tabs preserve round, roster selection, order and field mode', async ({
+  page,
+}) => {
+  await mock(page, history());
+  await page.goto('/draft');
+  const historyTab = page.getByRole('tab', { name: 'Draft history', exact: true });
+  const fieldTab = page.getByRole('tab', { name: 'The field', exact: true });
+  const historyPanel = page.getByRole('tabpanel', { name: 'Draft history', exact: true });
+  const fieldPanel = page.getByRole('tabpanel', { name: 'The field', exact: true });
+  await page.getByRole('combobox', { name: 'Draft history round', exact: true }).selectOption('2');
+  await historyTab.focus();
+  await historyTab.press('ArrowRight');
+  await expect(fieldTab).toBeFocused();
+  await expect(fieldTab).toHaveAttribute('aria-selected', 'true');
+  await expect(historyTab).toHaveAttribute('tabindex', '-1');
+  await expect(historyPanel).toBeHidden();
+  await expect(fieldPanel).toBeVisible();
+  await fieldPanel.getByRole('button', { name: 'FOX', exact: true }).click();
+  await fieldPanel
+    .getByRole('combobox', { name: 'Roster order', exact: true })
+    .selectOption('draft');
+  await fieldPanel.getByRole('button', { name: 'By position', exact: true }).click();
+  await fieldTab.focus();
+  await fieldTab.press('Home');
+  await expect(historyTab).toBeFocused();
+  await expect(historyPanel).toBeVisible();
+  await expect(page.getByRole('tabpanel')).toHaveCount(1);
+  await expect(
+    historyPanel.getByRole('combobox', { name: 'Draft history round', exact: true }),
+  ).toHaveValue('2');
+  await historyTab.press('End');
+  await expect(fieldTab).toBeFocused();
+  await expect(fieldPanel.getByRole('combobox', { name: 'Roster order', exact: true })).toHaveCount(
+    0,
+  );
+  await expect(fieldPanel).toContainText('drafted');
+  await fieldPanel.getByRole('button', { name: 'Roster', exact: true }).click();
+  await expect(fieldPanel.getByRole('combobox', { name: 'Roster order', exact: true })).toHaveValue(
+    'draft',
+  );
+  await expect(fieldPanel.locator('.team-button.active')).toHaveText('FOX');
+  await fieldTab.focus();
+  await fieldTab.press('ArrowLeft');
+  await expect(historyTab).toBeFocused();
+  await historyTab.press('Tab');
+  await expect(historyPanel).toBeFocused();
+  await historyPanel.press('Tab');
+  await expect(
+    historyPanel.getByRole('button', { name: 'Previous draft round', exact: true }),
+  ).toBeFocused();
+  await expect(page.getByRole('button', { name: /Expand history|Collapse history/ })).toHaveCount(
+    0,
   );
 });
 

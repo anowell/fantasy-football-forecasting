@@ -175,6 +175,17 @@ pub fn validate_config(config: &LeagueConfig) -> Result<()> {
         return Err(invalid("My team and rival must differ"));
     }
     let order: BTreeSet<_> = config.draft_order.iter().collect();
+    for columns in config
+        .projection_columns
+        .iter()
+        .chain(config.analysis_columns.iter())
+    {
+        let distinct: BTreeSet<_> = columns.iter().collect();
+        if distinct.len() != columns.len() || columns.iter().any(|source| source.trim().is_empty())
+        {
+            return Err(invalid("Column names must be nonempty and unique"));
+        }
+    }
     if order != ids || order.len() != config.draft_order.len() {
         return Err(invalid("Draft order must list each team exactly once"));
     }

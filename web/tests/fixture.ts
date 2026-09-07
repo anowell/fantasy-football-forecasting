@@ -58,6 +58,8 @@ export const fixture = (): LeagueState => ({
     bench_slots: 4,
     scoring: { receptions: 1, passing_yards: 0.04, passing_tds: 4 },
     strategies: ['projected', 'vor'],
+    projection_columns: null,
+    analysis_columns: null,
     draft_order: ['brc', 'fox', 'owl', 'ram'],
     snake: true,
     roster_locked: true,
@@ -120,6 +122,7 @@ export async function mock(page: Page, initial = fixture()) {
       return route.fulfill({
         json: {
           team_id: 'brc',
+          projection_sources: [],
           strategies,
           players: Object.values(snapshot.players).map((player, i) => ({
             player,
@@ -127,6 +130,7 @@ export async function mock(page: Page, initial = fixture()) {
             pick: null,
             projected_points: 30 - i * 4,
             recent_points: 20,
+            source_projections: [],
             scores: strategies.map((s) => ({
               strategy: s.id,
               value: 30 - i * 4,

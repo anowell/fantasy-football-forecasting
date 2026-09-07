@@ -600,12 +600,31 @@ pub struct DraftRow {
     pub projected_points: Option<f64>,
     pub recent_points: Option<f64>,
     pub scores: Vec<StrategyScore>,
+    pub source_projections: Vec<SourceProjection>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SourceProjection {
+    pub source: String,
+    pub points: Option<f64>,
+    pub covered_weeks: usize,
+    pub expected_weeks: usize,
+    pub latest_known_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProjectionSource {
+    pub source: String,
+    pub latest_known_at: i64,
+    pub players: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftBoard {
     pub team_id: String,
     pub strategies: Vec<StrategyDefinition>,
+    pub projection_sources: Vec<ProjectionSource>,
+    pub visible_projection_sources: Vec<String>,
     pub players: Vec<DraftRow>,
     pub rosters_by_position: BTreeMap<String, Vec<RosterEntry>>,
     pub meta: AnalysisMeta,
@@ -1204,6 +1223,72 @@ pub fn draft_board(state: &LeagueState, team: &str, query: &Query) -> Result<Dra
     draft_board_with_registry(state, team, query, &StrategyRegistry::default())
 }
 
+fn projection_columns(
+    state: &LeagueState,
+    query: &Query,
+) -> (
+    Vec<ProjectionSource>,
+    BTreeMap<String, Vec<SourceProjection>>,
+) {
+    let mut latest: BTreeMap<(&str, &str, u8), &Evidence> = BTreeMap::new();
+    for entry in state.evidence.iter().filter(|entry| {
+        eligible(entry, query)
+            && matches!(entry.kind, EvidenceKind::Projection)
+            && query.week.is_none_or(|week| entry.week == week)
+    }) {
+        let key = (entry.source.as_str(), entry.player_id.as_str(), entry.week);
+        if latest.get(&key).is_none_or(|old| {
+            (entry.known_at, entry.effective_at) >= (old.known_at, old.effective_at)
+        }) {
+            latest.insert(key, entry);
+        }
+    }
+    let expected_weeks = query.week.map_or_else(
+        || {
+            latest
+                .keys()
+                .map(|(_, _, week)| *week as usize)
+                .max()
+                .unwrap_or(18)
+                .max(18)
+        },
+        |_| 1,
+    );
+    let scoring = PreparedScoring::new(&state.config.scoring);
+    let mut totals: BTreeMap<(&str, &str), SourceProjection> = BTreeMap::new();
+    for ((source, player, _), entry) in latest {
+        let total = totals
+            .entry((source, player))
+            .or_insert_with(|| SourceProjection {
+                source: source.into(),
+                points: None,
+                covered_weeks: 0,
+                expected_weeks,
+                latest_known_at: entry.known_at,
+            });
+        total.latest_known_at = total.latest_known_at.max(entry.known_at);
+        if let Some(points) = scoring.score(entry) {
+            total.points = Some(total.points.unwrap_or(0.) + points);
+            total.covered_weeks += 1;
+        }
+    }
+    let mut sources: BTreeMap<String, ProjectionSource> = BTreeMap::new();
+    let mut players: BTreeMap<String, Vec<SourceProjection>> = BTreeMap::new();
+    for ((source, player), total) in totals {
+        let metadata = sources
+            .entry(source.into())
+            .or_insert_with(|| ProjectionSource {
+                source: source.into(),
+                players: 0,
+                latest_known_at: total.latest_known_at,
+            });
+        metadata.latest_known_at = metadata.latest_known_at.max(total.latest_known_at);
+        metadata.players += usize::from(total.points.is_some());
+        players.entry(player.into()).or_default().push(total);
+    }
+    (sources.into_values().collect(), players)
+}
+
 pub fn draft_board_with_registry(
     state: &LeagueState,
     team: &str,
@@ -1213,6 +1298,18 @@ pub fn draft_board_with_registry(
     require_team(state, team)?;
     let definitions = registry.definitions();
     let context = StrategyContext::new(state, team, query)?;
+    let (projection_sources, mut source_projections) = projection_columns(state, query);
+    let visible_projection_sources = projection_sources
+        .iter()
+        .filter(|source| {
+            state
+                .config
+                .projection_columns
+                .as_ref()
+                .is_none_or(|columns| columns.contains(&source.source))
+        })
+        .map(|source| source.source.clone())
+        .collect();
     let mut rows = Vec::new();
     for player in state.players.values() {
         let owner = state
@@ -1244,6 +1341,7 @@ pub fn draft_board_with_registry(
             projected_points: context.prepared.projected_total(&player.id),
             recent_points: context.prepared.recent_mean(&player.id),
             scores,
+            source_projections: source_projections.remove(&player.id).unwrap_or_default(),
         });
     }
     rows.sort_by(|left, right| {
@@ -1274,6 +1372,8 @@ pub fn draft_board_with_registry(
     Ok(DraftBoard {
         team_id: team.into(),
         strategies: definitions,
+        projection_sources,
+        visible_projection_sources,
         players: rows,
         rosters_by_position,
         meta,

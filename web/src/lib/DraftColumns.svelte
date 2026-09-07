@@ -1,0 +1,83 @@
+<script lang="ts">
+  import { league } from './league';
+  import type { LeagueState, Strategy } from './types';
+  let {
+    snapshot,
+    sources,
+    strategies,
+  }: {
+    snapshot: LeagueState;
+    sources: { source: string; latest_known_at: number; players: number }[];
+    strategies: Strategy[];
+  } = $props();
+
+  function sourceVisible(source: string) {
+    return (
+      snapshot.config.projection_columns == null ||
+      snapshot.config.projection_columns.includes(source)
+    );
+  }
+  function toggleSource(source: string, checked: boolean) {
+    const selected = new Set(
+      snapshot.config.projection_columns ?? sources.map((entry) => entry.source),
+    );
+    if (checked) selected.add(source);
+    else selected.delete(source);
+    league.enqueue({
+      action: 'configure',
+      config: { ...snapshot.config, projection_columns: [...selected] },
+    });
+  }
+  function toggleStrategy(strategy: string, checked: boolean) {
+    const selected = new Set(snapshot.config.analysis_columns ?? snapshot.config.strategies);
+    if (checked) selected.add(strategy);
+    else selected.delete(strategy);
+    league.enqueue({
+      action: 'configure',
+      config: { ...snapshot.config, analysis_columns: [...selected] },
+    });
+  }
+</script>
+
+<details class="draft-columns">
+  <summary>Columns</summary>
+  <div class="draft-columns-options">
+    <fieldset>
+      <legend>Projection sources</legend>
+      {#each sources as source}
+        <label
+          title={`${source.players} players · known ${new Date(source.latest_known_at * 1000).toISOString()}`}
+        >
+          <input
+            type="checkbox"
+            checked={sourceVisible(source.source)}
+            onchange={(event) => toggleSource(source.source, event.currentTarget.checked)}
+          />
+          <span>{source.source}</span>
+        </label>
+      {:else}
+        <p>
+          No projection sources loaded. <a href="/settings">Import projections in Settings →</a>
+        </p>
+      {/each}
+    </fieldset>
+    <fieldset>
+      <legend>Analysis</legend>
+      {#each strategies as strategy}
+        <label title={strategy.unit}>
+          <input
+            type="checkbox"
+            checked={(snapshot.config.analysis_columns ?? snapshot.config.strategies).includes(
+              strategy.id,
+            )}
+            onchange={(event) => toggleStrategy(strategy.id, event.currentTarget.checked)}
+          />
+          <span>{strategy.label}</span>
+        </label>
+      {/each}
+    </fieldset>
+    <p>
+      Column visibility does not change the equal-weight projected mean. * marks a partial total.
+    </p>
+  </div>
+</details>

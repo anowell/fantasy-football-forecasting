@@ -25,6 +25,8 @@ export function fixture(): LeagueState {
       bench_slots: 2,
       scoring: { receptions: 1 },
       strategies: ['projected'],
+      projection_columns: null,
+      analysis_columns: null,
       draft_order: ['a', 'b'],
       snake: true,
       roster_locked: true,

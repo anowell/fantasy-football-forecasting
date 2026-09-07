@@ -58,6 +58,15 @@ insertion and deletion in the slot menu, with their effect on subsequent picks
 and team assignments stated beside the action. Repairs preserve later roster
 moves and remain visible while saving.
 
+**One sidebar.** Switch between Draft history and The field with two tabs in a
+single panel. Preserve each tab's selections and scroll position. Use one bounded
+scroll area without a separate history expansion mode.
+
+**Projection columns.** Let users show each imported projection source alongside
+analysis columns. Keep visibility separate from strategy preferences and scoring.
+Identify partial weekly coverage and missing values; source timestamps stay one
+step away. Rankings and ADP are distinct from projected points.
+
 **Analysis and moves.** Separate projected starting value from bench totals and
 observed results. Show unavailable evidence, source age, and strategy assumptions
 near the result. Compare waivers and every trade participant before recording a

@@ -9,14 +9,17 @@ test('draft supports instant assignment, team lock, local filters, correction an
   await expect(page.getByRole('button', { name: 'Draft Josh Allen to Foxes' })).toBeDisabled();
   await page.getByRole('button', { name: 'Draft Josh Allen to Brew Crew' }).click();
   await expect(page.getByText('Overall pick 2')).toBeVisible();
+  await page.getByRole('tab', { name: 'The field', exact: true }).click();
   await expect(page.locator('.roster-panel').getByText('Josh Allen')).toBeVisible();
   await page.getByRole('textbox', { name: 'Search players' }).fill('qb drk');
   await expect(page.getByRole('button', { name: 'Draft Drake Maye to Foxes' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Draft Kenneth Walker to Foxes' })).toHaveCount(0);
   await page.getByRole('button', { name: '● Locked', exact: true }).click();
+  await page.getByRole('tab', { name: 'Draft history', exact: true }).click();
   await page.getByRole('button', { name: 'Move pick 1', exact: true }).click();
   await page.getByRole('button', { name: 'Move to pick 3', exact: true }).click();
   await expect.poll(() => h.snapshot.draft[0].team_id).toBe('owl');
+  await page.getByRole('tab', { name: 'The field', exact: true }).click();
   await page.getByRole('button', { name: 'By position', exact: true }).click();
   await expect(page.locator('.roster-panel').getByText('Josh Allen')).toBeVisible();
   await page.screenshot({ path: 'test-results/draft-board.png', fullPage: true });
@@ -31,6 +34,7 @@ test('offline assignments survive reload and resume without losing local intent'
   await page.getByRole('button', { name: 'Draft Josh Allen to Brew Crew' }).click();
   await expect(page.getByText('Pending changes are retained.')).toBeVisible();
   await page.reload();
+  await page.getByRole('tab', { name: 'The field', exact: true }).click();
   await expect(page.locator('.roster-panel').getByText('Josh Allen')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
   h.offline = false;
@@ -183,6 +187,7 @@ test('new strategy metadata becomes sortable columns without UI-specific code', 
     route.fulfill({
       json: {
         team_id: 'brc',
+        projection_sources: [],
         strategies: [
           {
             id: 'custom',
@@ -198,6 +203,7 @@ test('new strategy metadata becomes sortable columns without UI-specific code', 
           pick: null,
           projected_points: null,
           recent_points: null,
+          source_projections: [],
           scores: [
             { strategy: 'custom', value: i, explanation: 'Explicit custom strategy output' },
           ],
@@ -219,6 +225,113 @@ test('new strategy metadata becomes sortable columns without UI-specific code', 
   await expect(page.locator('.draft-table tbody tr').first()).toContainText('JaMarr Chase');
   await page.getByRole('button', { name: /Custom opportunity/ }).click();
   await expect(page.locator('.draft-table tbody tr').first()).toContainText('Josh Allen');
+});
+
+test('projection source columns sort independently, preserve choices and label partial or missing data', async ({
+  page,
+}) => {
+  const initial = fixture();
+  initial.config.strategies = ['projected'];
+  const h = await mock(page, initial);
+  const sources = ['provider-alpha', 'provider-beta'];
+  const sourceValues = [
+    [10, 30, null, 20],
+    [40, 5, 15, null],
+  ];
+  await page.route('**/api/analysis/board*', (route) =>
+    route.fulfill({
+      json: {
+        team_id: 'brc',
+        strategies: [
+          {
+            id: 'projected',
+            version: '1',
+            label: 'Projected points',
+            unit: 'points',
+            higher_is_better: true,
+          },
+        ],
+        projection_sources: sources.map((source) => ({
+          source,
+          latest_known_at: 1788652000,
+          players: 3,
+        })),
+        players: players.map((player, index) => ({
+          player,
+          owner: null,
+          pick: null,
+          projected_points: 30 - index * 4,
+          recent_points: null,
+          scores: [
+            { strategy: 'projected', value: 30 - index * 4, explanation: 'Fixture consensus' },
+          ],
+          source_projections: sources.map((source, sourceIndex) => ({
+            source,
+            points: sourceValues[sourceIndex][index],
+            covered_weeks:
+              sourceValues[sourceIndex][index] === null
+                ? 0
+                : sourceIndex === 0 && index === 0
+                  ? 1
+                  : 2,
+            expected_weeks: 2,
+            latest_known_at: sourceValues[sourceIndex][index] === null ? null : 1788652000,
+          })),
+        })),
+        meta: {
+          as_of: 1788652800,
+          revision: 0,
+          season: 2026,
+          week: null,
+          evidence_count: 12,
+          latest_known_at: 1788652000,
+          warnings: [],
+        },
+      },
+    }),
+  );
+  await page.goto('/draft');
+  const alpha = page.locator('th').getByRole('button', { name: /^provider-alpha/ });
+  const beta = page.locator('th').getByRole('button', { name: /^provider-beta/ });
+  await expect(alpha).toBeVisible();
+  await expect(beta).toBeVisible();
+  await alpha.click();
+  await expect(page.locator('.draft-table tbody tr').first()).toContainText('Drake Maye');
+  await beta.click();
+  await expect(page.locator('.draft-table tbody tr').first()).toContainText('Josh Allen');
+  const allen = page.locator('.draft-table tbody tr').filter({ hasText: 'Josh Allen' });
+  await expect(allen.locator('td[title^="provider-alpha:"]')).toHaveText('10.0*');
+  await expect(allen.locator('td[title^="provider-alpha:"]')).toHaveAttribute(
+    'title',
+    /1\/2 weeks.*partial total/,
+  );
+  const walker = page.locator('.draft-table tbody tr').filter({ hasText: 'Kenneth Walker' });
+  await expect(walker.locator('td[title^="provider-alpha:"]')).toHaveText('—');
+  await page.getByText('Columns', { exact: true }).click();
+  await page
+    .getByRole('group', { name: 'Projection sources', exact: true })
+    .getByRole('checkbox', { name: 'provider-beta', exact: true })
+    .uncheck();
+  await expect.poll(() => h.snapshot.config.projection_columns).toEqual(['provider-alpha']);
+  await expect(beta).toHaveCount(0);
+  await page
+    .getByRole('group', { name: 'Analysis', exact: true })
+    .getByRole('checkbox', { name: 'Projected points', exact: true })
+    .uncheck();
+  await expect.poll(() => h.snapshot.config.analysis_columns).toEqual([]);
+  expect(h.snapshot.config.strategies).toEqual(['projected']);
+  await page.reload();
+  await expect(alpha).toBeVisible();
+  await expect(beta).toHaveCount(0);
+  await expect(page.locator('th').getByRole('button', { name: /Projected points/ })).toHaveCount(0);
+  await page.getByText('Columns', { exact: true }).click();
+  const chooser = page.getByRole('group', { name: 'Projection sources', exact: true });
+  await expect(
+    chooser.getByRole('checkbox', { name: 'provider-alpha', exact: true }),
+  ).toBeChecked();
+  await expect(
+    chooser.getByRole('checkbox', { name: 'provider-beta', exact: true }),
+  ).not.toBeChecked();
 });
 
 test('unlocked skipped pick stays empty while keyboard captures the next player', async ({

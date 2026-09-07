@@ -24,9 +24,8 @@
   );
 </script>
 
-<aside class="panel roster-panel">
+<section class="roster-panel" aria-label="Team rosters">
   <div class="panel-head">
-    <h2>The field</h2>
     <div class="tabs">
       <button class:active={!aggregate} onclick={() => (aggregate = false)}>Roster</button><button
         class:active={aggregate}
@@ -83,4 +82,4 @@
       {entries.length} / {snapshot.config.starters.length + snapshot.config.bench_slots} roster spots
       · <a href="/teams">Compare teams →</a>
     </div>{/if}
-</aside>
+</section>

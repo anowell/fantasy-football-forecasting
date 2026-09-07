@@ -60,6 +60,7 @@ pub struct AnalysisParams {
     pub team: Option<String>,
     pub player: Option<String>,
     pub strategy: Option<String>,
+    pub projection_source: Option<String>,
     pub q: Option<String>,
 }
 impl AnalysisParams {
@@ -202,7 +203,7 @@ pub fn schema() -> Value {
             {"method":"GET","path":"/api/snapshot","response":"LeagueState with evidence omitted (empty array); use /api/export for raw data"}, {"method":"GET","path":"/api/export","response":"complete Database"}, {"method":"GET","path":"/api/events","query":["after"],"response":"Compact events; import arrays empty, player_count/evidence_count and summary included. Full canonical history: /api/export"},
             {"method":"GET","path":"/api/search","query":["q"]}, {"method":"GET","path":"/api/strategies"}, {"method":"GET","path":"/api/issues"},
             {"method":"GET","path":"/api/analysis/view","query":["season","week","as_of"]},
-            {"method":"GET","path":"/api/analysis/board","query":["season","week","as_of","team","strategy"]},
+            {"method":"GET","path":"/api/analysis/board","query":["season","week","as_of","team","strategy","projection_source"]},
             {"method":"GET","path":"/api/analysis/team","query":["season","week","as_of","team"]},
             {"method":"GET","path":"/api/analysis/player","query":["season","week","as_of","player"]},
             {"method":"GET","path":"/api/analysis/waivers","query":["season","week","as_of","team","strategy"]},
@@ -225,6 +226,7 @@ pub fn schema() -> Value {
             {"action":"correct_pick","pick":1,"team":"team","player":"id"}, {"action":"remove_pick","pick":1}
         ],
         "draft_repairs":"insert_draft_slot shifts occupied picks at/after pick later; remove_draft_slot deletes the occupant and shifts later picks earlier; move_pick moves to a hole or swaps occupants. All require draft unlocked and indices 1–10000. Affected pick teams follow the draft schedule; subsequent roster acquisitions and drops are preserved. remove_pick only clears a slot. correct_pick assigns a player to a slot.",
+        "projection_columns":"Configure projection_columns=null for all imported sources, [] for none, or a source-name array. Visibility never changes strategy scoring. Board JSON includes every eligible source and per-player coverage/timestamps; projection_source sorts by one source. Season columns sum available weekly projections, flag incomplete coverage, and never manufacture weekly forecasts from season totals.",
         "batch_limits":"1–100 add/drop/set_slot/trade actions; final roster is validated atomically",
         "roster_slots":"slot=null means bench or not yet assigned to a starter slot. Total capacity is starters plus bench_slots; draft picks begin unassigned. Locked starter assignments enforce eligibility and one player per slot.",
         "default_config":fff::LeagueConfig::default(),
@@ -273,6 +275,30 @@ pub fn read_operation(
         }
         "board" => {
             let mut board = fff::analysis::draft_board(&state, params.team(&state)?, &query)?;
+            if params.strategy.is_some() && params.projection_source.is_some() {
+                return Err(fff::Error::Invalid(
+                    "Choose either strategy or projection_source sorting".into(),
+                ));
+            }
+            if let Some(source) = &params.projection_source {
+                if !board.projection_sources.iter().any(|s| &s.source == source) {
+                    return Err(fff::Error::Invalid(format!(
+                        "Unknown projection source {source}"
+                    )));
+                }
+                board.players.sort_by(|a, b| {
+                    let score = |row: &fff::analysis::DraftRow| {
+                        row.source_projections
+                            .iter()
+                            .find(|p| &p.source == source)
+                            .and_then(|p| p.points)
+                    };
+                    score(b)
+                        .partial_cmp(&score(a))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then(a.player.id.cmp(&b.player.id))
+                });
+            }
             if let Some(strategy) = &params.strategy {
                 if !board.strategies.iter().any(|s| &s.id == strategy) {
                     return Err(fff::Error::Invalid(format!("Unknown strategy {strategy}")));
@@ -462,7 +488,14 @@ fn human_analysis(value: &Value) -> bool {
                     scalar(&value["projected_starting_points"])
                 );
             }
-            player_table(players);
+            let sources = value["visible_projection_sources"]
+                .as_array()
+                .map(|sources| sources.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+                .unwrap_or_default();
+            player_table_with_sources(players, &sources);
+            if !sources.is_empty() {
+                println!("* Partial weekly coverage; missing points are unavailable. Column visibility does not change consensus scoring.");
+            }
             if let Some(lineups) = value["lineups"].as_array() {
                 for lineup in lineups {
                     println!(
@@ -516,6 +549,10 @@ fn human_analysis(value: &Value) -> bool {
     false
 }
 fn player_table(rows: &[Value]) {
+    player_table_with_sources(rows, &[]);
+}
+
+fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
     let board = rows.first().is_some_and(|row| row.get("scores").is_some());
     let scored = rows
         .first()
@@ -536,6 +573,9 @@ fn player_table(rows: &[Value]) {
     }
     if roster {
         header.push_str("  SLOT          SOURCE");
+    }
+    for source in sources {
+        header.push_str(&format!("  {source:>14}"));
     }
     println!("{header}");
     for row in rows {
@@ -583,6 +623,19 @@ fn player_table(rows: &[Value]) {
                 row["slot"].as_str().unwrap_or("bench"),
                 scalar(&row["source"])
             ));
+        }
+        for source in sources {
+            let entry = row["source_projections"]
+                .as_array()
+                .and_then(|projections| projections.iter().find(|p| p["source"] == *source));
+            let points = entry
+                .map(|p| {
+                    let partial = p["points"].is_number()
+                        && p["covered_weeks"].as_u64() < p["expected_weeks"].as_u64();
+                    format!("{}{}", scalar(&p["points"]), if partial { "*" } else { "" })
+                })
+                .unwrap_or_else(|| "—".into());
+            line.push_str(&format!("  {points:>14}"));
         }
         println!("{line}");
     }

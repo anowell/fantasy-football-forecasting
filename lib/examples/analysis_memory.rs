@@ -12,6 +12,15 @@ fn main() -> Result<()> {
         .and_then(|value| value.parse().ok())
         .unwrap_or(8);
     let bound_points = args.get(3).is_some_and(|value| value == "bound");
+    let sources = args
+        .get(4)
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(1);
+    if !(1..=16).contains(&sources) {
+        return Err(fff::Error::Invalid(
+            "Benchmark source count must be 1–16".into(),
+        ));
+    }
     let preparation = Instant::now();
     let mut db = demo::sized_database(teams, players);
     if bound_points {
@@ -22,6 +31,14 @@ fn main() -> Result<()> {
                 .take()
                 .map(|stats| db.state.config.scoring.score(&stats));
             entry.scoring_fingerprint = Some(fingerprint.clone());
+        }
+    }
+    let original_rows = db.state.evidence.len();
+    for source in 1..sources {
+        for index in 0..original_rows {
+            let mut entry = db.state.evidence[index].clone();
+            entry.source = format!("synthetic-provider-{source}");
+            db.state.evidence.push(entry);
         }
     }
     for index in 0..(teams * 10).min(players) {
@@ -56,7 +73,7 @@ fn main() -> Result<()> {
     }
     println!(
         "{}",
-        serde_json::json!({"players":players,"teams":teams,"weeks":18,"target_roster":10,"bound_points":bound_points,
+        serde_json::json!({"players":players,"teams":teams,"weeks":18,"sources":sources,"target_roster":10,"bound_points":bound_points,
         "events_retained":db.events.len(),"evidence_rows":db.state.evidence.len(),"preparation_ms":preparation_ms,"board_samples_ms":samples_ms,"checksum":checksum})
     );
     Ok(())

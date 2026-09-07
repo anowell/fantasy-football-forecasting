@@ -2,11 +2,12 @@
   import { league, nextPick } from '$lib/league';
   import { matches, number, queryString } from '$lib/search';
   import PlayerName from '$lib/PlayerName.svelte';
-  import RosterPanel from '$lib/RosterPanel.svelte';
-  import DraftHistory from '$lib/DraftHistory.svelte';
+  import DraftSidebar from '$lib/DraftSidebar.svelte';
+  import DraftColumns from '$lib/DraftColumns.svelte';
   import type { DraftBoard } from '$lib/analysis';
   import Evidence from '$lib/Evidence.svelte';
   import type { Player } from '$lib/types';
+  let sidebarTab = $state<'history' | 'field'>('history');
   let viewport: HTMLDivElement;
   let scrollTop = $state(0);
   let capturePick = $state<number | null>(null);
@@ -23,15 +24,55 @@
   const myTeam = $derived(snapshot.config.my_team ?? snapshot.config.teams[0]?.id ?? '');
   $effect(() => {
     if (!sort) {
-      sort = snapshot.config.strategies[0] ?? 'name';
+      sort = (snapshot.config.analysis_columns ?? snapshot.config.strategies)[0] ?? 'name';
       descending = $league.strategies.find((s) => s.id === sort)?.higher_is_better ?? true;
     }
   });
   const columns = $derived(
     (board?.strategies ?? $league.strategies).filter((s) =>
-      snapshot.config.strategies.includes(s.id),
+      (snapshot.config.analysis_columns ?? snapshot.config.strategies).includes(s.id),
     ),
   );
+  const projectionSources = $derived(board?.projection_sources ?? []);
+  const sourceColumns = $derived(
+    projectionSources.filter(
+      (entry) =>
+        snapshot.config.projection_columns == null ||
+        snapshot.config.projection_columns.includes(entry.source),
+    ),
+  );
+  const sourceRows = $derived(
+    new Map(
+      board?.players.map((row) => [
+        row.player.id,
+        new Map(row.source_projections?.map((value) => [value.source, value]) ?? []),
+      ]) ?? [],
+    ),
+  );
+  function sourceValue(player: string, source: string) {
+    return boardRevision === snapshot.revision ? sourceRows.get(player)?.get(source) : undefined;
+  }
+  function sourceTitle(player: string, source: string) {
+    if (boardRevision !== snapshot.revision)
+      return `${source}: updating for current league revision`;
+    const value = sourceValue(player, source);
+    if (!value || value.points === null) return `${source}: no eligible projection`;
+    return `${source}: ${value.covered_weeks}/${value.expected_weeks} weeks; known ${new Date(value.latest_known_at * 1000).toISOString()}${value.covered_weeks < value.expected_weeks ? '; partial total' : ''}`;
+  }
+  $effect(() => {
+    if (!board) return;
+    if (
+      sort.startsWith('source:') &&
+      !sourceColumns.some((entry) => `source:${entry.source}` === sort)
+    )
+      sort = columns[0]?.id ?? 'name';
+    else if (
+      !sort.startsWith('source:') &&
+      !['name', 'position', 'nfl_team', 'bye_week'].includes(sort) &&
+      !columns.some((entry) => entry.id === sort)
+    )
+      sort = columns[0]?.id ?? 'name';
+  });
   const scores = $derived(new Map(board?.players.map((r) => [r.player.id, r.scores]) ?? []));
   function value(player: string, strategy: string) {
     return scores.get(player)?.find((s) => s.strategy === strategy)?.value ?? null;
@@ -53,9 +94,13 @@
           (showAssigned || !unavailable.has(p.id)),
       )
       .toSorted((a, b) => {
-        if (columns.some((s) => s.id === sort)) {
-          const av = value(a.id, sort),
-            bv = value(b.id, sort);
+        if (sort.startsWith('source:') || columns.some((s) => s.id === sort)) {
+          const av = sort.startsWith('source:')
+              ? (sourceValue(a.id, sort.slice(7))?.points ?? null)
+              : value(a.id, sort),
+            bv = sort.startsWith('source:')
+              ? (sourceValue(b.id, sort.slice(7))?.points ?? null)
+              : value(b.id, sort);
           if (av === null) return bv === null ? 0 : 1;
           if (bv === null) return -1;
           return descending ? bv - av : av - bv;
@@ -84,7 +129,9 @@
     if (sort === column) descending = !descending;
     else {
       sort = column;
-      descending = columns.find((s) => s.id === column)?.higher_is_better ?? false;
+      descending =
+        column.startsWith('source:') ||
+        (columns.find((s) => s.id === column)?.higher_is_better ?? false);
     }
   }
   function draft(player: string, team: string) {
@@ -136,7 +183,9 @@
           config: { ...snapshot.config, draft_locked: !snapshot.config.draft_locked },
         })}>{snapshot.config.draft_locked ? '● Locked' : '◇ Unlocked'}</button
     >
-    <a class="history-jump" href="#draft-history-title">Draft history ↓</a>
+    <a class="history-jump" href="#draft-history-tab" onclick={() => (sidebarTab = 'history')}
+      >Draft history ↓</a
+    >
   </div>
 </div>
 <div class="callout">
@@ -201,6 +250,11 @@
           >{players.length} players</span
         >
       </div>
+      <DraftColumns
+        {snapshot}
+        sources={projectionSources}
+        strategies={board?.strategies ?? $league.strategies}
+      />
       <div
         bind:this={viewport}
         class="table-scroll"
@@ -221,11 +275,20 @@
                   ><button title={column.unit} onclick={() => sortBy(column.id)}
                     >{column.label} {sort === column.id ? (descending ? '↓' : '↑') : ''}</button
                   ></th
+                >{/each}{#each sourceColumns as column}<th class="num"
+                  ><button
+                    onclick={() => sortBy(`source:${column.source}`)}
+                    title="Source projection points"
+                    >{column.source}
+                    {sort === `source:${column.source}` ? (descending ? '↓' : '↑') : ''}</button
+                  ></th
                 >{/each}<th>Assign to team</th></tr
             ></thead
           ><tbody
             >{#if start > 0}<tr aria-hidden="true"
-                ><td colspan={6 + columns.length} style={`height:${start * 64}px;padding:0`}
+                ><td
+                  colspan={6 + columns.length + sourceColumns.length}
+                  style={`height:${start * 64}px;padding:0`}
                 ></td></tr
               >{/if}{#each visible as player, index (player.id)}<tr style="height:64px"
                 ><td class="muted">{start + index + 1}</td><td><PlayerName {player} /></td><td
@@ -235,7 +298,17 @@
                     class="num"
                     title={scores.get(player.id)?.find((s) => s.strategy === column.id)
                       ?.explanation}>{number(value(player.id, column.id))}</td
-                  >{/each}<td
+                  >{/each}{#each sourceColumns as column}
+                  {@const projection = sourceValue(player.id, column.source)}
+                  <td class="num" title={sourceTitle(player.id, column.source)}
+                    >{number(
+                      projection?.points,
+                    )}{#if projection?.points != null && projection.covered_weeks < projection.expected_weeks}<span
+                        class="partial-projection"
+                        aria-label="partial total">*</span
+                      >{/if}</td
+                  >
+                {/each}<td
                   ><div class="assignments">
                     {#each snapshot.config.teams as team}<button
                         class="team-button"
@@ -252,14 +325,14 @@
                   </div></td
                 ></tr
               >{:else}<tr
-                ><td colspan={6 + columns.length} class="empty"
+                ><td colspan={6 + columns.length + sourceColumns.length} class="empty"
                   >{Object.keys(snapshot.players).length
                     ? 'No matching players. Clear the search or change position.'
                     : 'Import a player pool and projections in Settings to start drafting.'}</td
                 ></tr
               >{/each}{#if players.length > start + 25}<tr aria-hidden="true"
                 ><td
-                  colspan={6 + columns.length}
+                  colspan={6 + columns.length + sourceColumns.length}
                   style={`height:${(players.length - start - 25) * 64}px;padding:0`}
                 ></td></tr
               >{/if}</tbody
@@ -277,13 +350,9 @@
           </p>{/each}{:else}<p>Prepared rankings will appear when evidence is available.</p>{/if}
     </details>
   </div>
-  <div class="draft-sidebar">
-    <DraftHistory {snapshot} />
-    <RosterPanel
-      {snapshot}
-      points={Object.fromEntries(
-        board?.players.map((p) => [p.player.id, p.projected_points]) ?? [],
-      )}
-    />
-  </div>
+  <DraftSidebar
+    {snapshot}
+    bind:active={sidebarTab}
+    points={Object.fromEntries(board?.players.map((p) => [p.player.id, p.projected_points]) ?? [])}
+  />
 </div>

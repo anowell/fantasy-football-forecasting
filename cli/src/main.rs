@@ -56,6 +56,8 @@ enum Command {
         team: Option<String>,
         #[arg(long)]
         strategy: Option<String>,
+        #[arg(long, conflicts_with = "strategy")]
+        projection_source: Option<String>,
         #[command(flatten)]
         window: Window,
     },
@@ -207,11 +209,13 @@ fn run(args: &Args) -> fff::Result<()> {
         Command::Draft {
             team,
             strategy,
+            projection_source,
             window,
         } => {
             params = window.params(&args.common);
             params.team = team.clone();
             params.strategy = strategy.clone();
+            params.projection_source = projection_source.clone();
             fff_cli::read_operation(&db, "board", &params)?
         }
         Command::Moves(moves) => match moves {

@@ -48,6 +48,8 @@ export interface TeamAnalysis {
 export interface DraftBoard {
   team_id: string;
   strategies: Strategy[];
+  projection_sources: { source: string; latest_known_at: number; players: number }[];
+  visible_projection_sources: string[];
   players: {
     player: Player;
     owner: string | null;
@@ -55,6 +57,13 @@ export interface DraftBoard {
     projected_points: number | null;
     recent_points: number | null;
     scores: { strategy: string; value: number | null; explanation: string }[];
+    source_projections: {
+      source: string;
+      points: number | null;
+      covered_weeks: number;
+      expected_weeks: number;
+      latest_known_at: number;
+    }[];
   }[];
   meta: AnalysisMeta;
 }

@@ -8,7 +8,6 @@
   let { snapshot }: { snapshot: LeagueState } = $props();
   let panel: HTMLElement;
   let round = $state(1);
-  let expanded = $state(false);
   let adding = $state<number | null>(null);
   let moving = $state<number | null>(null);
   let notice = $state('');
@@ -87,18 +86,7 @@
   }
 </script>
 
-<section
-  bind:this={panel}
-  class="panel draft-history"
-  class:history-expanded={expanded}
-  aria-labelledby="draft-history-title"
->
-  <div class="panel-head">
-    <h2 id="draft-history-title">Draft history</h2>
-    <button class="history-expand" aria-expanded={expanded} onclick={() => (expanded = !expanded)}
-      >{expanded ? 'Collapse history' : 'Expand history'}</button
-    >
-  </div>
+<section bind:this={panel} class="draft-history" aria-label="Draft history rounds">
   <div class="history-controls">
     <div class="history-round-nav">
       <button

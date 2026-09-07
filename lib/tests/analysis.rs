@@ -603,3 +603,134 @@ fn draft_board_benchmark() {
         }
     }
 }
+
+#[test]
+fn draft_source_columns_keep_latest_eligible_provider_values_and_do_not_fall_back() {
+    let mut state = fixture();
+    state.evidence.clear();
+    let mut alpha = evidence("rb", 2, 10., EvidenceKind::Projection, 1);
+    alpha.source = "Alpha".into();
+    let mut beta = alpha.clone();
+    beta.source = "Beta".into();
+    beta.points = Some(20.);
+    let mut future = beta.clone();
+    future.known_at = 11;
+    future.points = Some(999.);
+    let mut incompatible = alpha.clone();
+    incompatible.known_at = 5;
+    incompatible.scoring_fingerprint = Some("different-scoring-rules".into());
+    let mut actual = alpha.clone();
+    actual.source = "Actuals only".into();
+    actual.kind = EvidenceKind::Actual;
+    let mut future_source = future.clone();
+    future_source.source = "Future provider".into();
+    state.evidence = vec![alpha, beta, future, incompatible, actual, future_source];
+    let before = draft_board(
+        &state,
+        "a",
+        &Query {
+            as_of: 3,
+            ..query()
+        },
+    )
+    .unwrap();
+    let row = before
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb")
+        .unwrap();
+    assert_eq!(
+        row.source_projections
+            .iter()
+            .map(|p| (p.source.as_str(), p.points))
+            .collect::<Vec<_>>(),
+        [("Alpha", Some(10.)), ("Beta", Some(20.))]
+    );
+    assert_eq!(row.projected_points, Some(15.));
+    let after = draft_board(&state, "a", &query()).unwrap();
+    assert_eq!(
+        after
+            .projection_sources
+            .iter()
+            .map(|s| s.source.as_str())
+            .collect::<Vec<_>>(),
+        ["Alpha", "Beta"]
+    );
+    let row = after
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb")
+        .unwrap();
+    assert_eq!(row.source_projections[0].points, None);
+    assert_eq!(row.source_projections[0].covered_weeks, 0);
+    assert_eq!(row.source_projections[0].latest_known_at, 5);
+    assert_eq!(row.source_projections[1].points, Some(20.));
+    assert_eq!(row.projected_points, Some(20.));
+    assert_eq!(after.projection_sources[0].players, 0);
+    assert!(after
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr")
+        .unwrap()
+        .source_projections
+        .is_empty());
+}
+
+#[test]
+fn provider_columns_rescore_stats_report_partial_coverage_and_only_hide_presentation() {
+    let mut state = fixture();
+    state.evidence.clear();
+    let mut stats = evidence("rb", 1, 0., EvidenceKind::Projection, 1);
+    stats.source = "Stat provider".into();
+    stats.points = None;
+    stats.stats = Some(StatLine {
+        receptions: 4.,
+        ..Default::default()
+    });
+    let mut points = evidence("rb", 1, 12., EvidenceKind::Projection, 1);
+    points.source = "Point provider".into();
+    state.evidence = vec![stats, points];
+    let season = Query {
+        week: None,
+        ..query()
+    };
+    let initial = draft_board(&state, "a", &season).unwrap();
+    let row = initial
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb")
+        .unwrap();
+    assert_eq!(row.projected_points, Some(8.));
+    assert_eq!(row.source_projections[1].points, Some(4.));
+    assert_eq!(row.source_projections[1].covered_weeks, 1);
+    assert_eq!(row.source_projections[1].expected_weeks, 18);
+    state.config.projection_columns = Some(vec!["Stat provider".into()]);
+    let selected = draft_board(&state, "a", &season).unwrap();
+    assert_eq!(selected.visible_projection_sources, ["Stat provider"]);
+    let selected_row = selected
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb")
+        .unwrap();
+    assert_eq!(selected_row.projected_points, row.projected_points);
+    assert_eq!(selected_row.source_projections.len(), 2);
+    state.config.projection_columns = Some(vec![]);
+    state.config.scoring.receptions = 0.5;
+    let rescored = draft_board(
+        &state,
+        "a",
+        &Query {
+            week: Some(1),
+            ..query()
+        },
+    )
+    .unwrap();
+    assert!(rescored.visible_projection_sources.is_empty());
+    let row = rescored
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb")
+        .unwrap();
+    assert_eq!(row.source_projections[1].points, Some(2.));
+    assert_eq!(row.source_projections[1].expected_weeks, 1);
+}

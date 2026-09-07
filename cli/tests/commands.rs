@@ -212,3 +212,71 @@ fn draft_slot_repair_commands_share_the_durable_core() {
     assert_eq!(state.rosters.len(), 1);
     assert_eq!(state.rosters[0].draft_pick, Some(2));
 }
+
+#[test]
+fn draft_provider_sorting_and_visible_columns_are_shared_with_cli_clients() {
+    use fff::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("league.json");
+    let evidence = [
+        ("p1", "Alpha", 30.),
+        ("p1", "Beta", 10.),
+        ("p2", "Beta", 20.),
+    ]
+    .into_iter()
+    .map(|(player, source, points)| {
+        serde_json::from_value(serde_json::json!({
+            "player_id":player,"source":source,"points":points,"season":2026,"week":1,
+            "kind":"projection","known_at":1,"effective_at":1
+        }))
+        .unwrap()
+    })
+    .collect();
+    let store = seeded_store(&path, evidence);
+    let mut config = store.read().unwrap().state.config;
+    config.projection_columns = Some(vec!["Beta".into()]);
+    store
+        .execute(CommandRequest {
+            id: "columns".into(),
+            expected_revision: None,
+            effective_at: 1,
+            source: "test".into(),
+            reason: None,
+            action: Action::Configure { config },
+        })
+        .unwrap();
+    let args = [
+        "draft",
+        "--team",
+        "a",
+        "--projection-source",
+        "Beta",
+        "--week",
+        "1",
+    ];
+    let board = success(cli(&path, env!("CARGO_BIN_EXE_fff"), &args));
+    assert_eq!(board["players"][0]["player"]["id"], "p2");
+    assert_eq!(board["players"][1]["projected_points"], 20.);
+    assert_eq!(
+        board["visible_projection_sources"],
+        serde_json::json!(["Beta"])
+    );
+    assert_eq!(board["projection_sources"].as_array().unwrap().len(), 2);
+    let human = Command::new(env!("CARGO_BIN_EXE_fff"))
+        .arg("--store")
+        .arg(&path)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(human.status.success());
+    let output = String::from_utf8(human.stdout).unwrap();
+    assert!(output.contains("Beta"));
+    assert!(!output.contains("Alpha"));
+    assert!(!cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &["draft", "--team", "a", "--projection-source", "missing"]
+    )
+    .status
+    .success());
+}
