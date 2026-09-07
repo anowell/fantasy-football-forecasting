@@ -23,6 +23,10 @@ import-nflverse roster_year stats_year:
     python3 scripts/import_nflverse.py --roster-year {{roster_year}} --stats-year {{stats_year}}
     cargo run -p fff-cli --bin fff -- data import data/nflverse-import.json
 
+import-espn season store="data/league.json":
+    python3 scripts/import_espn.py --season {{season}} --players "{{store}}"
+    cargo run -p fff-cli --bin fff -- --store "{{store}}" data import data/espn-import.json
+
 check:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets -- -D warnings
