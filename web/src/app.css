@@ -572,11 +572,39 @@ pre {
 .player-meta {
   white-space: nowrap;
 }
-.draft-table td:last-child,
-.draft-table th:last-child {
-  position: sticky;
-  right: 0;
-  background: var(--panel);
+.draft-table td.num {
+  white-space: nowrap;
+}
+.draft-table-guide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.draft-table-guide small {
+  font-size: 11px;
+  line-height: 1.5;
+}
+.table-navigation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.table-navigation button {
+  padding: 4px 9px;
+}
+.draft-column-option {
+  margin-bottom: 14px;
+}
+.draft-column-option small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.5;
 }
 .draft-table .assignments {
   max-width: 420px;

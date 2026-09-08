@@ -1,5 +1,6 @@
 <script lang="ts">
   import { league } from './league';
+  import { strategyDescription, strategyLabel } from './strategyDisplay';
   import type { LeagueState, Strategy } from './types';
   let {
     snapshot,
@@ -64,16 +65,22 @@
     <fieldset>
       <legend>Analysis</legend>
       {#each strategies as strategy}
-        <label title={strategy.unit}>
-          <input
-            type="checkbox"
-            checked={(snapshot.config.analysis_columns ?? snapshot.config.strategies).includes(
-              strategy.id,
-            )}
-            onchange={(event) => toggleStrategy(strategy.id, event.currentTarget.checked)}
-          />
-          <span>{strategy.label}</span>
-        </label>
+        <div class="draft-column-option">
+          <label title={strategy.unit}>
+            <input
+              type="checkbox"
+              aria-describedby={`strategy-description-${strategy.id}`}
+              checked={(snapshot.config.analysis_columns ?? snapshot.config.strategies).includes(
+                strategy.id,
+              )}
+              onchange={(event) => toggleStrategy(strategy.id, event.currentTarget.checked)}
+            />
+            <span>{strategyLabel(strategy)}</span>
+          </label>
+          <small id={`strategy-description-${strategy.id}`}
+            ><strong>{strategy.label}.</strong> {strategyDescription(strategy)}</small
+          >
+        </div>
       {/each}
     </fieldset>
     <p>

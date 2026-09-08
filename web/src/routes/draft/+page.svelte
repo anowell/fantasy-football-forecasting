@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { strategyLabel, strategyDescription } from '$lib/strategyDisplay';
   import { league, nextPick } from '$lib/league';
   import { matches, number, queryString } from '$lib/search';
   import PlayerName from '$lib/PlayerName.svelte';
@@ -9,6 +11,23 @@
   import type { Player } from '$lib/types';
   let sidebarTab = $state<'history' | 'field'>('history');
   let viewport: HTMLDivElement;
+  let tableElement: HTMLTableElement;
+  let horizontalOffset = $state(0);
+  let horizontalMax = $state(0);
+  function measureColumns() {
+    horizontalOffset = viewport.scrollLeft;
+    horizontalMax = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+  }
+  onMount(() => {
+    const observer = new ResizeObserver(measureColumns);
+    observer.observe(viewport);
+    observer.observe(tableElement);
+    measureColumns();
+    return () => observer.disconnect();
+  });
+  function scrollColumns(direction: number) {
+    viewport.scrollBy({ left: direction * Math.max(180, viewport.clientWidth * 0.7) });
+  }
   let scrollTop = $state(0);
   let capturePick = $state<number | null>(null);
   let search = $state('');
@@ -255,13 +274,45 @@
         sources={projectionSources}
         strategies={board?.strategies ?? $league.strategies}
       />
+      <div class="draft-table-guide">
+        <small
+          >{projectionSources.length === 1
+            ? `Forecast source: ${projectionSources[0].source}.`
+            : projectionSources.length > 1
+              ? `Forecasts average ${projectionSources.length} sources equally.`
+              : 'No forecast sources loaded.'} Metric definitions are in Columns.</small
+        >
+        {#if horizontalMax > 1}
+          <div class="table-navigation">
+            <span>Scroll for more columns</span>
+            <button
+              aria-label="Scroll draft table left"
+              aria-controls="draft-table-scroll"
+              disabled={horizontalOffset <= 1}
+              onclick={() => scrollColumns(-1)}>←</button
+            >
+            <button
+              aria-label="Scroll draft table right"
+              aria-controls="draft-table-scroll"
+              disabled={horizontalOffset >= horizontalMax - 1}
+              onclick={() => scrollColumns(1)}>→</button
+            >
+          </div>
+        {/if}
+      </div>
       <div
         bind:this={viewport}
+        id="draft-table-scroll"
         class="table-scroll"
+        role="region"
+        aria-label="Draft player table"
         style="max-height:640px"
-        onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}
+        onscroll={(e) => {
+          scrollTop = e.currentTarget.scrollTop;
+          measureColumns();
+        }}
       >
-        <table class="draft-table">
+        <table bind:this={tableElement} class="draft-table">
           <thead
             ><tr
               ><th>#</th><th
@@ -272,8 +323,11 @@
                 ><button onclick={() => sortBy('nfl_team')}>Team</button></th
               ><th><button onclick={() => sortBy('bye_week')}>Bye</button></th
               >{#each columns as column}<th class="num"
-                  ><button title={column.unit} onclick={() => sortBy(column.id)}
-                    >{column.label} {sort === column.id ? (descending ? '↓' : '↑') : ''}</button
+                  ><button
+                    title={`${column.label} · ${column.unit}. ${strategyDescription(column)}`}
+                    onclick={() => sortBy(column.id)}
+                    >{strategyLabel(column)}
+                    {sort === column.id ? (descending ? '↓' : '↑') : ''}</button
                   ></th
                 >{/each}{#each sourceColumns as column}<th class="num"
                   ><button

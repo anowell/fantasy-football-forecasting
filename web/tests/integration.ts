@@ -21,7 +21,9 @@ try {
   const original = exported().state.rosters.length;
   await page.goto('http://127.0.0.1:5173/draft');
   await expect(page.getByRole('heading', { name: 'Draft room' })).toBeVisible();
-  await expect(page.locator('th').getByRole('button', { name: /Projected points/ })).toBeVisible();
+  await expect(
+    page.locator('th').getByRole('button', { name: /^Projected(?:\s|$)/ }),
+  ).toBeVisible();
   const first = page.locator('.assignments button:not(:disabled)').first();
   const pickedName = await first
     .locator('xpath=ancestor::tr')

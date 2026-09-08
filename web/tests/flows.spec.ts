@@ -1,5 +1,118 @@
 import { expect, test } from '@playwright/test';
 import { fixture, mock, players } from './fixture';
+
+for (const width of [1280, 390]) {
+  test(`draft metric values remain uncovered with 14 teams at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 982 });
+    const state = fixture();
+    state.config.teams = Array.from({ length: 14 }, (_, index) => ({
+      id: `t${index + 1}`,
+      name: `Team ${index + 1}`,
+    }));
+    state.config.my_team = 't1';
+    state.config.draft_order = state.config.teams.map((team) => team.id);
+    state.config.strategies = ['projected', 'vor', 'roster_marginal'];
+    await mock(page, state);
+    await page.route('**/api/analysis/board*', (route) =>
+      route.fulfill({
+        json: {
+          team_id: 't1',
+          strategies: [
+            {
+              id: 'projected',
+              version: '1',
+              label: 'Projected points',
+              unit: 'points',
+              higher_is_better: true,
+            },
+            {
+              id: 'roster_marginal',
+              version: '1',
+              label: 'Roster-aware value',
+              unit: 'starting points gained',
+              higher_is_better: true,
+            },
+            {
+              id: 'vor',
+              version: '1',
+              label: 'Value over available replacement',
+              unit: 'points above replacement',
+              higher_is_better: true,
+            },
+          ],
+          projection_sources: [
+            { source: 'ESPN weekly projections', players: 4, latest_known_at: 1788652000 },
+          ],
+          players: players.map((player) => ({
+            player,
+            owner: null,
+            pick: null,
+            projected_points: 370.6,
+            recent_points: null,
+            scores: [
+              { strategy: 'projected', value: 370.6, explanation: 'Forecast' },
+              { strategy: 'roster_marginal', value: 370.6, explanation: 'Empty starting slot' },
+              { strategy: 'vor', value: 48, explanation: 'Available replacement difference' },
+            ],
+            source_projections: [
+              {
+                source: 'ESPN weekly projections',
+                points: 370.6,
+                covered_weeks: 17,
+                expected_weeks: 18,
+                latest_known_at: 1788652000,
+              },
+            ],
+          })),
+          meta: {
+            revision: 0,
+            as_of: 1788652800,
+            season: 2026,
+            week: null,
+            evidence_count: 4,
+            latest_known_at: 1788652000,
+            warnings: [],
+          },
+        },
+      }),
+    );
+    await page.goto('/draft');
+    await page.getByRole('textbox', { name: 'Search players' }).fill('Josh Allen');
+    const cell = page
+      .locator('.draft-table tbody tr')
+      .first()
+      .locator('td.num')
+      .filter({ hasText: /^48\.0$/ });
+    await expect(cell).toHaveCount(1);
+    if (width < 800) {
+      await expect(page.getByText('Scroll for more columns', { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Scroll draft table right' }).click();
+      await cell.scrollIntoViewIfNeeded();
+    }
+    expect(
+      await cell.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const bounds = range.getBoundingClientRect();
+        return (
+          document
+            .elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+            ?.closest('td') === element
+        );
+      }),
+    ).toBe(true);
+    await expect(page.getByRole('button', { name: 'VOR', exact: true })).toHaveAttribute(
+      'title',
+      /best currently unowned alternative/,
+    );
+    await page.locator('.draft-columns summary').click();
+    await expect(page.getByText(/Value over replacement: points above/)).toBeVisible();
+    await expect(
+      page.getByText(/With an empty starting slot, this can match Projected/),
+    ).toBeVisible();
+  });
+}
+
 test('draft supports instant assignment, team lock, local filters, correction and aggregate roster', async ({
   page,
 }) => {
@@ -316,14 +429,16 @@ test('projection source columns sort independently, preserve choices and label p
   await expect(beta).toHaveCount(0);
   await page
     .getByRole('group', { name: 'Analysis', exact: true })
-    .getByRole('checkbox', { name: 'Projected points', exact: true })
+    .getByRole('checkbox', { name: 'Projected', exact: true })
     .uncheck();
   await expect.poll(() => h.snapshot.config.analysis_columns).toEqual([]);
   expect(h.snapshot.config.strategies).toEqual(['projected']);
   await page.reload();
   await expect(alpha).toBeVisible();
   await expect(beta).toHaveCount(0);
-  await expect(page.locator('th').getByRole('button', { name: /Projected points/ })).toHaveCount(0);
+  await expect(page.locator('th').getByRole('button', { name: /^Projected(?:\s|$)/ })).toHaveCount(
+    0,
+  );
   await page.getByText('Columns', { exact: true }).click();
   const chooser = page.getByRole('group', { name: 'Projection sources', exact: true });
   await expect(
