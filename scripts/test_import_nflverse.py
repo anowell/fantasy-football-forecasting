@@ -73,7 +73,53 @@ class RosterNormalization(unittest.TestCase):
             self.assertEqual(players["nfl-dst-sea"]["position"], "DST")
             manifest = json.loads(output.with_suffix(".manifest.json").read_text())
             self.assertEqual(manifest["team_defenses"], 2)
-            self.assertEqual(manifest["importer"], "nflverse-weekly-v2")
+            self.assertEqual(manifest["importer"], "nflverse-weekly-v3")
+
+    def test_current_fantasy_identity_retains_actuals_from_a_different_historical_position(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+
+            def cached_csv(name, rows, retrieved_at):
+                buffer = io.StringIO()
+                writer = csv.DictWriter(buffer, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+                content = buffer.getvalue().encode()
+                (cache / f"{name}.csv").write_bytes(content)
+                (cache / f"{name}.json").write_text(json.dumps({
+                    "file": f"{name}.csv", "sha256": hashlib.sha256(content).hexdigest(),
+                    "retrieved_at": retrieved_at}))
+
+            cached_csv("rosters-2026", [
+                {"gsis_id": "converted", "week": 2, "full_name": "Current Name", "jersey_number": 44,
+                 "position": "RB", "team": "SF", "status": "ACT"},
+                {"gsis_id": "former", "week": 1, "full_name": "Former Player", "jersey_number": 45,
+                 "position": "RB", "team": "SF", "status": "ACT"}], 50)
+            historical = {"player_id": "converted", "player_display_name": "Historical Name", "week": 3,
+                          "season": 2025, "season_type": "REG", "position": "FB", "receptions": 2,
+                          "receiving_yards": 25, "fumbles_lost_total": 0, "passing_2pt_conversions": 0,
+                          "fantasy_points": 2.5, "fantasy_points_ppr": 4.5}
+            cached_csv("stats-2025", [historical,
+                                      dict(historical, player_id="former"),
+                                      dict(historical, player_id="unrelated", position="DT"),
+                                      dict(historical, season_type="POST", week=19)], 40)
+            output = cache / "normalized.json"
+            args = ["import_nflverse.py", "--roster-year", "2026", "--stats-year", "2025", "--offline",
+                    "--cache", str(cache), "--output", str(output)]
+            with patch("sys.argv", args), contextlib.redirect_stdout(io.StringIO()):
+                main()
+            data = json.loads(output.read_text())
+            self.assertEqual(len(data["evidence"]), 1)
+            actual = data["evidence"][0]
+            self.assertEqual((actual["player_id"], actual["season"], actual["week"], actual["kind"]),
+                             ("converted", 2025, 3, "actual"))
+            self.assertEqual((actual["known_at"], actual["effective_at"]), (40, 40))
+            self.assertEqual(actual["stats"]["receptions"], 2)
+            self.assertEqual(actual["stats"]["receiving_yards"], 25)
+            player = next(player for player in data["players"] if player["id"] == "converted")
+            self.assertEqual((player["name"], player["position"], player["nfl_team"], player["number"]),
+                             ("Current Name", "RB", "SF", 44))
+            self.assertEqual({player["id"] for player in data["players"]}, {"converted", "nfl-dst-sf"})
 
 
 if __name__ == "__main__":

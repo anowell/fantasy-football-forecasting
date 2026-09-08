@@ -88,6 +88,12 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
     players, evidence, references, manifests = {}, [], [], []
+    roster_rows, roster_manifest = source(args.cache, f"rosters-{args.roster_year}", f"{BASE}/weekly_rosters/roster_weekly_{args.roster_year}.csv", args.offline)
+    if not roster_rows or not {"gsis_id", "week", "full_name", "jersey_number", "position", "team"}.issubset(roster_rows[0]):
+        raise ValueError("nflverse roster schema changed or dataset is empty")
+    latest_week = max(int(number(row, "week")) for row in roster_rows)
+    current_fantasy_ids = {row["gsis_id"] for row in roster_rows
+                           if int(number(row, "week")) == latest_week and row["position"] in POSITIONS and row["gsis_id"]}
     if args.stats_year:
         rows, manifest = source(args.cache, f"stats-{args.stats_year}", f"{BASE}/stats_player/stats_player_week_{args.stats_year}.csv", args.offline)
         required = {"player_id", "week", "season", "season_type", "fumbles_lost_total", "passing_2pt_conversions", "fantasy_points_ppr"}
@@ -96,7 +102,7 @@ def main():
         manifests.append(manifest)
         seen = set()
         for row in rows:
-            if row["position"] not in POSITIONS or row["season_type"] != "REG":
+            if row["season_type"] != "REG" or (row["position"] not in POSITIONS and row["player_id"] not in current_fantasy_ids):
                 continue
             identity = row["player_id"]
             key = (identity, row["season"], row["week"])
@@ -116,12 +122,8 @@ def main():
                                    "ppr": number(row, "fantasy_points_ppr"),
                                    "additional_lost_fumbles": number(row, "fumbles_lost_total") - sum(number(row, k) for k in ["sack_fumbles_lost", "rushing_fumbles_lost", "receiving_fumbles_lost"]),
                                    "fumble_recovery_tds": number(row, "fumble_recovery_tds")})
-    rows, manifest = source(args.cache, f"rosters-{args.roster_year}", f"{BASE}/weekly_rosters/roster_weekly_{args.roster_year}.csv", args.offline)
-    if not rows or not {"gsis_id", "week", "full_name", "jersey_number", "position", "team"}.issubset(rows[0]):
-        raise ValueError("nflverse roster schema changed or dataset is empty")
-    manifests.append(manifest)
-    latest_week = max(int(number(row, "week")) for row in rows)
-    for row in rows:
+    manifests.append(roster_manifest)
+    for row in roster_rows:
         if int(number(row, "week")) != latest_week or row["position"] not in POSITIONS or not row["gsis_id"]:
             continue
         identity = row["gsis_id"]
@@ -129,16 +131,17 @@ def main():
                              "number": int(number(row, "jersey_number")) if row["jersey_number"] else None,
                              "position": row["position"], "bye_week": None,
                              "status": {"ACT": "active", "RES": "reserve", "INA": "inactive"}.get(row["status"], row["status"] or "unknown")}
-    defenses = defense_players(rows, latest_week)
+    defenses = defense_players(roster_rows, latest_week)
     players.update((player["id"], player) for player in defenses)
     output = {"players": sorted(players.values(), key=lambda player: player["id"]), "evidence": evidence}
     args.output.write_text(json.dumps(output, separators=(",", ":"), allow_nan=False) + "\n")
     args.output.with_suffix(".reference.json").write_text(json.dumps(references, separators=(",", ":")) + "\n")
-    report = {"schema_version": 1, "importer": "nflverse-weekly-v2", "sources": manifests, "players": len(players), "team_defenses": len(defenses), "evidence": len(evidence),
+    report = {"schema_version": 1, "importer": "nflverse-weekly-v3", "sources": manifests, "players": len(players), "team_defenses": len(defenses), "evidence": len(evidence),
               "output_sha256": hashlib.sha256(args.output.read_bytes()).hexdigest(), "elapsed_ms": (time.perf_counter() - started) * 1000,
               "notes": ["Actuals retrieved now are outcome labels, not evidence available at historical decision deadlines.",
                         "effective_at is conservatively retrieval time; this adapter does not reconstruct game finalization timestamps.",
                         "Only latest roster week supplies current shorthand. Historical-only identities have no current NFL team/number.",
+                        "Current fantasy-player IDs retain historical actuals even when their historical position was FB or defense; latest roster metadata determines current eligibility.",
                         "Roster active status is not an injury clearance; import a timestamped update for injury evidence.",
                         "D/ST identities use unique NFL teams in the latest roster week; no team-defense points or evidence are fabricated.",
                         "Long-TD bonus counts are unavailable; scoring becomes unavailable if those weights are enabled.",
