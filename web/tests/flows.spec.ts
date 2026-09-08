@@ -17,6 +17,8 @@ for (const width of [1280, 390]) {
       route.fulfill({
         json: {
           team_id: 't1',
+          projection_source: null,
+          last_season: 2025,
           strategies: [
             {
               id: 'projected',
@@ -41,13 +43,20 @@ for (const width of [1280, 390]) {
             },
           ],
           projection_sources: [
-            { source: 'ESPN weekly projections', players: 4, latest_known_at: 1788652000 },
+            {
+              source: 'ESPN weekly projections',
+              players: 4,
+              latest_known_at: 1788652000,
+              scoring_basis: 'Raw stats scored with league rules',
+            },
           ],
           players: players.map((player) => ({
             player,
             owner: null,
             pick: null,
             projected_points: 370.6,
+            last_season_points: 305,
+            last_season_covered_weeks: 17,
             recent_points: null,
             scores: [
               { strategy: 'projected', value: 370.6, explanation: 'Forecast' },
@@ -106,7 +115,7 @@ for (const width of [1280, 390]) {
       /best currently unowned alternative/,
     );
     await page.locator('.draft-columns summary').click();
-    await expect(page.getByText(/Value over replacement: points above/)).toBeVisible();
+    await expect(page.getByText(/Value over replacement:.*points above/)).toBeVisible();
     await expect(
       page.getByText(/With an empty starting slot, this can match Projected/),
     ).toBeVisible();
@@ -355,6 +364,8 @@ test('projection source columns sort independently, preserve choices and label p
     route.fulfill({
       json: {
         team_id: 'brc',
+        projection_source: h.snapshot.config.projection_source,
+        last_season: 2025,
         strategies: [
           {
             id: 'projected',
@@ -368,12 +379,15 @@ test('projection source columns sort independently, preserve choices and label p
           source,
           latest_known_at: 1788652000,
           players: 3,
+          scoring_basis: 'Raw stats scored with league rules',
         })),
         players: players.map((player, index) => ({
           player,
           owner: null,
           pick: null,
           projected_points: 30 - index * 4,
+          last_season_points: [305, 260, null, 320][index],
+          last_season_covered_weeks: index === 2 ? 0 : 17,
           recent_points: null,
           scores: [
             { strategy: 'projected', value: 30 - index * 4, explanation: 'Fixture consensus' },
@@ -408,6 +422,20 @@ test('projection source columns sort independently, preserve choices and label p
   const beta = page.locator('th').getByRole('button', { name: /^provider-beta/ });
   await expect(alpha).toBeVisible();
   await expect(beta).toBeVisible();
+  const projectionSource = page.getByRole('combobox', { name: 'Projection source', exact: true });
+  await projectionSource.selectOption('provider-alpha');
+  await expect.poll(() => h.snapshot.config.projection_source).toBe('provider-alpha');
+  expect(h.snapshot.config.projection_columns).toBeNull();
+  await expect(alpha).toHaveAttribute('title', /PPR/);
+  const lastSeason = page.locator('th').getByRole('button', { name: /2025 points/ });
+  await lastSeason.click();
+  await expect(page.locator('.draft-table tbody tr').first()).toContainText('JaMarr Chase');
+  await expect(
+    page
+      .locator('.draft-table tbody tr')
+      .filter({ hasText: 'Kenneth Walker' })
+      .locator('td[title*="2025"]'),
+  ).toHaveText('—');
   await alpha.click();
   await expect(page.locator('.draft-table tbody tr').first()).toContainText('Drake Maye');
   await beta.click();
@@ -426,6 +454,7 @@ test('projection source columns sort independently, preserve choices and label p
     .getByRole('checkbox', { name: 'provider-beta', exact: true })
     .uncheck();
   await expect.poll(() => h.snapshot.config.projection_columns).toEqual(['provider-alpha']);
+  expect(h.snapshot.config.projection_source).toBe('provider-alpha');
   await expect(beta).toHaveCount(0);
   await page
     .getByRole('group', { name: 'Analysis', exact: true })
@@ -435,6 +464,7 @@ test('projection source columns sort independently, preserve choices and label p
   expect(h.snapshot.config.strategies).toEqual(['projected']);
   await page.reload();
   await expect(alpha).toBeVisible();
+  await expect(projectionSource).toHaveValue('provider-alpha');
   await expect(beta).toHaveCount(0);
   await expect(page.locator('th').getByRole('button', { name: /^Projected(?:\s|$)/ })).toHaveCount(
     0,
@@ -493,4 +523,91 @@ test('settings preserve edits and refuse to overwrite a newer remote configurati
   expect(h.snapshot.config.name).toBe('Updated by another client');
   await page.getByRole('button', { name: 'Reset form' }).click();
   await expect(page.getByLabel('League name')).toHaveValue('Updated by another client');
+});
+
+test('different scoring shows dimmed reference values while sorting by league points', async ({
+  page,
+}) => {
+  const initial = fixture();
+  initial.config.scoring.receptions = 0.5;
+  initial.config.strategies = ['projected', 'vor', 'roster_marginal'];
+  await mock(page, initial);
+  await page.route('**/api/analysis/board*', (route) => {
+    expect(new URL(route.request().url()).searchParams.get('reference_scoring')).toBe('ppr');
+    const definitions = initial.config.strategies.map((id) => ({
+      id,
+      label: id,
+      version: '1',
+      unit: 'points',
+      higher_is_better: true,
+    }));
+    return route.fulfill({
+      json: {
+        team_id: 'brc',
+        last_season: 2025,
+        projection_source: null,
+        reference_scoring: {
+          id: 'ppr',
+          label: 'PPR',
+          scoring: {},
+          scoring_fingerprint: 'fixture',
+          basis: 'Reference rules',
+        },
+        strategies: definitions,
+        projection_sources: [],
+        players: players.map((player, index) => ({
+          player,
+          owner: null,
+          pick: null,
+          projected_points: [50, 60, 20, 10][index],
+          last_season_points: 150,
+          last_season_covered_weeks: 17,
+          last_season_reference_points: 200,
+          last_season_reference_covered_weeks: 17,
+          reference_projected_covered_weeks: 17,
+          projected_covered_weeks: 17,
+          reference_projected_points: [100, 80, 30, 20][index],
+          source_projections: [],
+          recent_points: null,
+          scores: definitions.map((s) => ({
+            strategy: s.id,
+            value: [50, 60, 20, 10][index],
+            explanation: 'League score',
+          })),
+          reference_scores: definitions.map((s) => ({
+            strategy: s.id,
+            value: [100, 80, 30, 20][index],
+            explanation: 'Reference score',
+          })),
+        })),
+        meta: {
+          revision: 0,
+          as_of: 1788652800,
+          season: 2026,
+          week: null,
+          evidence_count: 8,
+          latest_known_at: 1788652000,
+          warnings: [],
+        },
+      },
+    });
+  });
+  await page.goto('/draft');
+  await expect(page.locator('.draft-table tbody tr').first()).toContainText('Drake Maye');
+  const allen = page.locator('.draft-table tbody tr').filter({ hasText: 'Josh Allen' });
+  await expect(allen.locator('.metric-primary')).toHaveText(['150.0', '50.0', '50.0', '50.0']);
+  await expect(allen.locator('.metric-reference')).toHaveText([
+    '200.0 PPR',
+    '100.0 PPR',
+    '100.0 PPR',
+    '100.0 PPR',
+  ]);
+  for (const metric of ['VOR', 'Lineup gain']) {
+    await page.locator('th').getByRole('button', { name: metric, exact: true }).click();
+    await expect(page.locator('.draft-table tbody tr').first()).toContainText('Drake Maye');
+  }
+  expect(await allen.evaluate((row) => row.getBoundingClientRect().height)).toBe(64);
+  await page.screenshot({ path: '/tmp/fff-gl3-reference-desktop.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

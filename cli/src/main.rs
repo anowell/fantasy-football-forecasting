@@ -56,8 +56,12 @@ enum Command {
         team: Option<String>,
         #[arg(long)]
         strategy: Option<String>,
-        #[arg(long, conflicts_with = "strategy")]
+        #[arg(long, conflicts_with_all = ["strategy", "sort"])]
         projection_source: Option<String>,
+        #[arg(long, value_parser = ["last_season_points"], conflicts_with_all = ["strategy", "projection_source"])]
+        sort: Option<String>,
+        #[arg(long, value_parser = ["ppr", "half-ppr", "non-ppr"])]
+        reference_scoring: Option<String>,
         #[command(flatten)]
         window: Window,
     },
@@ -215,12 +219,16 @@ fn run(args: &Args) -> fff::Result<()> {
             team,
             strategy,
             projection_source,
+            sort,
+            reference_scoring,
             window,
         } => {
             params = window.params(&args.common);
             params.team = team.clone();
             params.strategy = strategy.clone();
             params.projection_source = projection_source.clone();
+            params.sort = sort.clone();
+            params.reference_scoring = reference_scoring.clone();
             fff_cli::read_operation(&db, "board", &params)?
         }
         Command::Moves(moves) => match moves {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { league, message } from '$lib/league';
   import DataSources from '$lib/DataSources.svelte';
+  import { SCORING_PRESETS, scoringLabel, scoringPreset, scoringPresetId } from '$lib/scoring';
   import type { LeagueConfig, Player, Evidence } from '$lib/types';
   let draft = $state<LeagueConfig | null>(null);
   let error = $state('');
@@ -12,6 +13,15 @@
   let limitsText = $state('');
   let baseline = $state('');
   const snapshot = $derived($league.state!);
+  const selectedScoring = $derived(draft ? (scoringPresetId(draft.scoring) ?? 'custom') : 'custom');
+  function changeScoring(event: Event) {
+    const id = (event.currentTarget as HTMLSelectElement).value;
+    const preset = SCORING_PRESETS.find((preset) => preset.id === id);
+    if (!draft || !preset) return;
+    draft.scoring = scoringPreset(preset.id);
+    error = '';
+    info = `${preset.label} applied to this form. Save settings to use these rules.`;
+  }
   function edit() {
     draft = structuredClone(snapshot.config);
     baseline = JSON.stringify(snapshot.config);
@@ -193,15 +203,51 @@
       </div>
     </section>
     <section class="panel">
-      <div class="panel-head"><h2>Scoring rules</h2></div>
-      <div class="panel-body form-grid">
-        {#each Object.keys(draft.scoring) as key}<label
-            >{key.replaceAll('_', ' ')}<input
-              type="number"
-              step="any"
-              bind:value={draft.scoring[key]}
-            /></label
-          >{/each}
+      <div class="panel-head">
+        <h2>Scoring rules</h2>
+        <span class="pill">{scoringLabel(draft.scoring)}</span>
+      </div>
+      <div class="panel-body stack">
+        <label
+          >Scoring format
+          <select
+            value={selectedScoring}
+            onchange={changeScoring}
+            aria-describedby="scoring-preset-help"
+          >
+            {#if selectedScoring === 'custom'}<option value="custom" disabled>Custom scoring</option
+              >{/if}
+            {#each SCORING_PRESETS as preset}<option value={preset.id}>{preset.label}</option
+              >{/each}
+          </select>
+        </label>
+        <p id="scoring-preset-help">
+          PPR awards 1 point per reception; Half PPR awards 0.5; Non-PPR awards none. Choosing a
+          preset replaces every scoring weight in this form with the app’s baseline. Changes take
+          effect when you save settings.
+        </p>
+        <small>
+          Preset baseline: 4 points per passing touchdown; 6 per rushing or receiving touchdown; 1
+          per 25 passing yards and per 10 rushing or receiving yards; −2 per interception thrown or
+          fumble lost. Yardage and long-touchdown bonuses are off. Kicking and defense weights are
+          listed below.
+        </small>
+        {#if selectedScoring === 'custom'}<p class="amber">
+            Your weights differ from the app’s presets. They stay unchanged until you edit a weight
+            or choose a preset.
+          </p>{/if}
+        <details class="advanced-scoring">
+          <summary>Advanced scoring · all {Object.keys(draft.scoring).length} weights</summary>
+          <div class="form-grid">
+            {#each Object.keys(draft.scoring) as key}<label
+                >{key.replaceAll('_', ' ')}<input
+                  type="number"
+                  step="any"
+                  bind:value={draft.scoring[key]}
+                /></label
+              >{/each}
+          </div>
+        </details>
       </div>
     </section>
     <section class="panel">
@@ -234,7 +280,11 @@
       </div>
     </section>
   </div>{/if}
-<DataSources season={snapshot.config.season} revision={snapshot.revision} />
+<DataSources
+  season={snapshot.config.season}
+  revision={snapshot.revision}
+  scoring={snapshot.config.scoring}
+/>
 <section id="import-data" class="panel section-gap">
   <div class="panel-head">
     <h2>Import players & evidence</h2>
@@ -263,3 +313,14 @@
     </div>
   </div>
 </section>
+
+<style>
+  .advanced-scoring summary {
+    cursor: pointer;
+    padding: 8px 0;
+    color: var(--muted);
+  }
+  .advanced-scoring .form-grid {
+    margin-top: 16px;
+  }
+</style>

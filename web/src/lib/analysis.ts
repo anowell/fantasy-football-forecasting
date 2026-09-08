@@ -1,5 +1,7 @@
 import type { Player, Strategy, Transfer } from './types';
 export interface AnalysisMeta {
+  projection_source: string | null;
+  scoring_fingerprint: string;
   as_of: number;
   revision: number;
   season: number;
@@ -48,7 +50,21 @@ export interface TeamAnalysis {
 export interface DraftBoard {
   team_id: string;
   strategies: Strategy[];
-  projection_sources: { source: string; latest_known_at: number; players: number }[];
+  projection_source: string | null;
+  last_season: number;
+  reference_scoring: {
+    id: string;
+    label: string;
+    scoring: Record<string, number>;
+    scoring_fingerprint: string;
+    basis: string;
+  } | null;
+  projection_sources: {
+    source: string;
+    latest_known_at: number;
+    players: number;
+    scoring_basis: string;
+  }[];
   visible_projection_sources: string[];
   players: {
     player: Player;
@@ -56,6 +72,14 @@ export interface DraftBoard {
     pick: number | null;
     projected_points: number | null;
     recent_points: number | null;
+    last_season_points: number | null;
+    last_season_covered_weeks: number;
+    projected_covered_weeks: number;
+    reference_projected_points: number | null;
+    reference_projected_covered_weeks: number;
+    reference_scores: { strategy: string; value: number | null; explanation: string }[];
+    last_season_reference_points: number | null;
+    last_season_reference_covered_weeks: number;
     scores: { strategy: string; value: number | null; explanation: string }[];
     source_projections: {
       source: string;

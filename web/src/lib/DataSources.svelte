@@ -1,9 +1,11 @@
 <script lang="ts">
   import { league, message } from './league';
+  import { scoringLabel } from './scoring';
 
   interface SourceReport {
     revision: number;
     as_of: number;
+    scoring_fingerprint: string;
     sources: {
       source: string;
       kind: 'projection' | 'actual';
@@ -14,9 +16,14 @@
       earliest_known_at: number;
       latest_known_at: number;
       latest_effective_at: number;
+      scoring_basis: string;
     }[];
   }
-  let { season, revision }: { season: number; revision: number } = $props();
+  let {
+    season,
+    revision,
+    scoring,
+  }: { season: number; revision: number; scoring: Record<string, number> } = $props();
   let report = $state<SourceReport | null>(null);
   let loading = $state(false);
   let error = $state('');
@@ -65,9 +72,9 @@
   </div>
   <div class="panel-body stack">
     <p>
-      {season} season · Weekly forecasts are refreshable through ESPN’s public, undocumented API. Full-season
-      draft columns sum the supplied weekly forecasts; missing weeks stay missing. Coverage may omit bye
-      weeks.
+      {season} season · Saved scoring: <strong>{scoringLabel(scoring)}</strong>. Imported raw stat
+      projections are rescored using these saved league rules. Full-season draft columns sum the
+      supplied weekly forecasts; missing weeks stay missing. Coverage may omit bye weeks.
     </p>
     {#if error}
       <p class="amber" role="alert">Could not load source status. {error}</p>
@@ -96,6 +103,7 @@
               records
             </p>
             <small>Latest data available/imported {timestamp(source.latest_known_at)}</small>
+            {#if source.scoring_basis}<p>{source.scoring_basis}.</p>{/if}
             <details>
               <summary>Data timestamps</summary>
               <p>
@@ -129,7 +137,8 @@
     </details>
     <small
       >Source counts describe imported evidence. Scoring rules and the analysis time window
-      determine which records can contribute to a result.</small
+      determine which records can contribute to a result. Supplied point totals require matching
+      scoring rules; unavailable stat categories can prevent a score.</small
     >
   </div>
 </section>

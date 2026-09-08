@@ -1,6 +1,125 @@
 use std::process::Command;
 
 #[test]
+fn draft_reference_flag_keeps_primary_points_and_marks_the_reference_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("league.json");
+    fff::store::Store::new(&path)
+        .initialize(fff::demo::sized_database(4, 6))
+        .unwrap();
+    let reference = success(cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &[
+            "draft",
+            "--team",
+            "brc",
+            "--week",
+            "1",
+            "--reference-scoring",
+            "non-ppr",
+        ],
+    ));
+    let primary = success(cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &["draft", "--team", "brc", "--week", "1"],
+    ));
+    assert_eq!(reference["reference_scoring"]["id"], "non-ppr");
+    for (row, original) in reference["players"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(primary["players"].as_array().unwrap())
+    {
+        assert_eq!(row["player"]["id"], original["player"]["id"]);
+        assert_eq!(row["projected_points"], original["projected_points"]);
+        assert_eq!(row["scores"], original["scores"]);
+    }
+    let same = success(cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &["draft", "--team", "brc", "--reference-scoring", "ppr"],
+    ));
+    assert!(same["reference_scoring"].is_null());
+    let text = Command::new(env!("CARGO_BIN_EXE_fff"))
+        .arg("--store")
+        .arg(&path)
+        .args([
+            "draft",
+            "--team",
+            "brc",
+            "--week",
+            "1",
+            "--reference-scoring",
+            "non-ppr",
+        ])
+        .output()
+        .unwrap();
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("Reference: Non-PPR"));
+    assert!(text.contains("Reference · projected"));
+}
+
+#[test]
+fn last_season_sort_uses_prior_actuals_and_reports_scoring_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("league.json");
+    let evidence = [("p1", 10.), ("p2", 20.)].map(|(player, points)| {
+        serde_json::from_value(serde_json::json!({
+            "player_id":player,"source":"actual-provider","points":points,"season":2025,"week":18,
+            "kind":"actual","known_at":1,"effective_at":1
+        }))
+        .unwrap()
+    });
+    seeded_store(&path, evidence.into());
+    let report = success(cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &[
+            "draft",
+            "--team",
+            "a",
+            "--week",
+            "2",
+            "--sort",
+            "last_season_points",
+        ],
+    ));
+    assert_eq!(report["last_season"], 2025);
+    assert_eq!(report["players"][0]["player"]["id"], "p2");
+    assert_eq!(report["players"][0]["last_season_points"], 20.);
+    assert_eq!(report["players"][0]["last_season_covered_weeks"], 1);
+    assert_eq!(
+        report["players"][2]["last_season_points"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        report["meta"]["scoring_fingerprint"],
+        fff::Scoring::default().fingerprint()
+    );
+    assert!(!cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &[
+            "draft",
+            "--team",
+            "a",
+            "--sort",
+            "last_season_points",
+            "--strategy",
+            "projected"
+        ]
+    )
+    .status
+    .success());
+    let schema = success(cli(&path, env!("CARGO_BIN_EXE_fff"), &["data", "schema"]));
+    assert_eq!(schema["scoring_presets"][0]["id"], "non-ppr");
+    assert_eq!(schema["scoring_presets"][1]["scoring"]["receptions"], 0.5);
+}
+
+#[test]
 fn data_sources_support_cli_filters_and_historical_import_cutoffs() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("league.json");

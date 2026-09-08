@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { scoringPreset } from '../src/lib/scoring';
 import { optimistic } from '../src/lib/league';
 import type { LeagueState, CommandRequest } from '../src/lib/types';
 export const players = [
@@ -56,8 +57,9 @@ export const fixture = (): LeagueState => ({
       { id: 'flex', positions: ['RB', 'WR', 'TE'] },
     ],
     bench_slots: 4,
-    scoring: { receptions: 1, passing_yards: 0.04, passing_tds: 4 },
+    scoring: scoringPreset('ppr'),
     strategies: ['projected', 'vor'],
+    projection_source: null,
     projection_columns: null,
     analysis_columns: null,
     draft_order: ['brc', 'fox', 'owl', 'ram'],
@@ -122,6 +124,8 @@ export async function mock(page: Page, initial = fixture()) {
       return route.fulfill({
         json: {
           team_id: 'brc',
+          projection_source: snapshot.config.projection_source,
+          last_season: 2025,
           projection_sources: [],
           strategies,
           players: Object.values(snapshot.players).map((player, i) => ({
@@ -130,6 +134,8 @@ export async function mock(page: Page, initial = fixture()) {
             pick: null,
             projected_points: 30 - i * 4,
             recent_points: 20,
+            last_season_points: i === 0 ? 305 : null,
+            last_season_covered_weeks: i === 0 ? 17 : 0,
             source_projections: [],
             scores: strategies.map((s) => ({
               strategy: s.id,

@@ -84,6 +84,333 @@ fn fixture() -> LeagueState {
 }
 
 #[test]
+fn selected_source_controls_projected_vor_and_lineups_but_not_actuals_or_columns() {
+    let mut state = fixture();
+    state.rosters.clear();
+    for (id, points) in [
+        ("rb", 10.),
+        ("wr", 100.),
+        ("te", 1.),
+        ("rb2", 5.),
+        ("wr2", 5.),
+    ] {
+        let mut row = evidence(id, 2, points, EvidenceKind::Projection, 5);
+        row.source = "Alternative".into();
+        state.evidence.push(row);
+    }
+    state
+        .evidence
+        .push(evidence("wr", 1, 7., EvidenceKind::Actual, 1));
+    state.config.projection_source = Some("synthetic".into());
+    let first = draft_board(&state, "a", &query()).unwrap();
+    assert_eq!(first.meta.latest_known_at, Some(1));
+    let row = first
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap();
+    assert_eq!(row.projected_points, Some(25.));
+    assert_eq!(
+        row.scores
+            .iter()
+            .find(|score| score.strategy == "vor")
+            .unwrap()
+            .value,
+        Some(5.)
+    );
+    let roster = vec!["rb".into(), "wr".into(), "te".into()];
+    assert_eq!(
+        optimize_lineup(&state, &roster, &query(), 2)
+            .unwrap()
+            .projected_points,
+        40.
+    );
+    state.config.projection_source = Some("Alternative".into());
+    let second = draft_board(&state, "a", &query()).unwrap();
+    assert_eq!(second.meta.latest_known_at, Some(5));
+    let row = second
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap();
+    assert_eq!(second.projection_source.as_deref(), Some("Alternative"));
+    assert_eq!(row.projected_points, Some(5.));
+    assert_eq!(row.source_projections.len(), 2);
+    assert_eq!(
+        row.scores
+            .iter()
+            .find(|score| score.strategy == "vor")
+            .unwrap()
+            .value,
+        Some(-95.)
+    );
+    assert_eq!(
+        optimize_lineup(&state, &roster, &query(), 2)
+            .unwrap()
+            .projected_points,
+        110.
+    );
+    assert_eq!(
+        player_analysis(&state, "wr", &query())
+            .unwrap()
+            .recent_points,
+        Some(7.)
+    );
+    assert_eq!(
+        player_analysis(
+            &state,
+            "wr",
+            &Query {
+                week: Some(1),
+                ..query()
+            }
+        )
+        .unwrap()
+        .actual_points,
+        Some(7.)
+    );
+    state.config.projection_source = None;
+    assert_eq!(
+        player_analysis(&state, "wr", &query())
+            .unwrap()
+            .projected_points,
+        Some(60.)
+    );
+    state.config.projection_source = Some("No imported forecasts".into());
+    assert!(player_analysis(&state, "wr", &query())
+        .unwrap()
+        .projected_points
+        .is_none());
+}
+
+#[test]
+fn last_season_actuals_deduplicate_rescore_and_keep_full_season_cutoff_coverage() {
+    let mut state = fixture();
+    let historical = |id, week, receptions, source: &str, at| {
+        let mut row = evidence(id, week, 0., EvidenceKind::Actual, at);
+        row.season = 2025;
+        row.source = source.into();
+        row.points = None;
+        row.stats = Some(StatLine {
+            receptions,
+            ..Default::default()
+        });
+        row
+    };
+    let mut bound = evidence("wr", 2, 5., EvidenceKind::Actual, 1);
+    bound.season = 2025;
+    bound.scoring_fingerprint = Some(state.config.scoring.fingerprint());
+    let mut future_effective = historical("wr", 1, 888., "new", 5);
+    future_effective.effective_at = 11;
+    let mut projected = historical("wr", 3, 999., "new", 1);
+    projected.kind = EvidenceKind::Projection;
+    state.evidence.extend([
+        historical("wr", 1, 4., "Alpha", 1),
+        historical("wr", 1, 6., "Zeta", 1),
+        historical("wr", 18, 10., "Alpha", 2),
+        historical("wr", 1, 999., "new", 11),
+        historical("rb", 1, 0., "Alpha", 1),
+        future_effective,
+        projected,
+        bound,
+    ]);
+    let first = draft_board(&state, "a", &query()).unwrap();
+    assert_eq!(first.last_season, 2025);
+    let wr = first
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr")
+        .unwrap();
+    assert_eq!(wr.last_season_points, Some(21.));
+    assert_eq!(wr.last_season_covered_weeks, 3);
+    let rb = first
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb")
+        .unwrap();
+    assert_eq!(rb.last_season_points, Some(0.));
+    assert_eq!(rb.last_season_covered_weeks, 1);
+    assert!(first
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap()
+        .last_season_points
+        .is_none());
+    state.config.scoring.receptions = 0.5;
+    state.config.projection_source = Some("unrelated".into());
+    let rescored = draft_board(&state, "a", &query()).unwrap();
+    let wr = rescored
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr")
+        .unwrap();
+    assert_eq!(wr.last_season_points, Some(8.));
+    assert_eq!(wr.last_season_covered_weeks, 2);
+}
+
+#[test]
+fn scoring_reference_rebuilds_replacement_and_lineup_values_without_reordering() {
+    let mut state = fixture();
+    state.config.scoring.receptions = 2.;
+    state.config.projection_source = Some("selected".into());
+    state.evidence.clear();
+    state.rosters.retain(|row| row.player_id != "wr");
+    state.players.insert("wr3".into(), player("wr3", "WR"));
+    for (id, receptions, receiving_yards, rushing_yards) in [
+        ("rb", 0., 0., 100.),
+        ("te", 2., 100., 0.),
+        ("wr", 10., 0., 0.),
+        ("wr2", 8., 0., 0.),
+        ("wr3", 0., 150., 0.),
+    ] {
+        let mut row = evidence(id, 2, 0., EvidenceKind::Projection, 1);
+        row.source = "selected".into();
+        row.points = None;
+        row.stats = Some(StatLine {
+            receptions,
+            receiving_yards,
+            rushing_yards,
+            ..Default::default()
+        });
+        state.evidence.push(row);
+    }
+    let mut historical = evidence("wr", 18, 0., EvidenceKind::Actual, 1);
+    historical.season = 2025;
+    historical.stats = Some(StatLine {
+        receptions: 50.,
+        receiving_yards: 1000.,
+        ..Default::default()
+    });
+    let mut excluded = evidence("wr", 2, 999., EvidenceKind::Projection, 1);
+    excluded.source = "not selected".into();
+    let mut late = state.evidence[2].clone();
+    late.known_at = 11;
+    late.stats.as_mut().unwrap().receptions = 999.;
+    state.evidence.extend([historical, excluded, late]);
+    let registry = StrategyRegistry::default();
+    let primary = draft_board(&state, "a", &query()).unwrap();
+    let board = draft_board_comparison(&state, "a", &query(), "ppr", &registry).unwrap();
+    assert_eq!(
+        board
+            .players
+            .iter()
+            .map(|row| &row.player.id)
+            .collect::<Vec<_>>(),
+        primary
+            .players
+            .iter()
+            .map(|row| &row.player.id)
+            .collect::<Vec<_>>()
+    );
+    let wr = board
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr")
+        .unwrap();
+    assert_eq!(wr.projected_points, Some(20.));
+    assert_eq!(wr.reference_projected_points, Some(10.));
+    assert_eq!(wr.projected_covered_weeks, 1);
+    assert_eq!(wr.reference_projected_covered_weeks, 1);
+    assert_eq!(wr.last_season_points, Some(200.));
+    assert_eq!(wr.last_season_reference_points, Some(150.));
+    assert_eq!(wr.last_season_reference_covered_weeks, 1);
+    let score = |scores: &[StrategyScore], id| {
+        scores
+            .iter()
+            .find(|score| score.strategy == id)
+            .unwrap()
+            .value
+    };
+    assert_eq!(score(&wr.scores, "vor"), Some(4.));
+    assert_eq!(score(&wr.reference_scores, "vor"), Some(-5.));
+    assert_eq!(score(&wr.scores, "roster_marginal"), Some(6.));
+    assert_eq!(score(&wr.reference_scores, "roster_marginal"), Some(0.));
+    let reference = board.reference_scoring.unwrap();
+    assert_eq!(reference.scoring_fingerprint, Scoring::ppr().fingerprint());
+    assert_eq!(reference.label, "PPR");
+    assert_eq!(state.config.scoring.receptions, 2.);
+    state.config.scoring = Scoring::ppr();
+    let same = draft_board_comparison(&state, "a", &query(), "ppr", &registry).unwrap();
+    assert!(same.reference_scoring.is_none());
+    assert!(same
+        .players
+        .iter()
+        .all(|row| row.reference_scores.is_empty()
+            && row.reference_projected_points.is_none()
+            && row.last_season_reference_points.is_none()));
+}
+
+#[test]
+fn reference_scoring_preserves_bound_points_and_latest_unavailable_rows() {
+    let mut state = fixture();
+    state.config.scoring.receptions = 0.5;
+    state.evidence.clear();
+    let mut league_bound = evidence("wr", 2, 100., EvidenceKind::Projection, 1);
+    league_bound.scoring_fingerprint = Some(state.config.scoring.fingerprint());
+    let mut ppr_bound = evidence("wr2", 2, 50., EvidenceKind::Projection, 1);
+    ppr_bound.scoring_fingerprint = Some(Scoring::ppr().fingerprint());
+    let mut prior_usable = evidence("rb", 2, 200., EvidenceKind::Projection, 1);
+    prior_usable.scoring_fingerprint = Some(Scoring::ppr().fingerprint());
+    let mut latest = prior_usable.clone();
+    latest.known_at = 2;
+    latest.unavailable_stats = vec!["receptions".into()];
+    let mut history_bound = league_bound.clone();
+    history_bound.season = 2025;
+    history_bound.kind = EvidenceKind::Actual;
+    let mut history_stats = history_bound.clone();
+    history_stats.week = 18;
+    history_stats.points = None;
+    history_stats.stats = Some(StatLine {
+        receptions: 4.,
+        ..Default::default()
+    });
+    state.evidence = vec![
+        league_bound,
+        ppr_bound,
+        prior_usable,
+        latest,
+        history_bound,
+        history_stats,
+    ];
+    let report =
+        draft_board_comparison(&state, "a", &query(), "ppr", &StrategyRegistry::default()).unwrap();
+    let wr = report
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr")
+        .unwrap();
+    assert_eq!(wr.projected_points, Some(100.));
+    assert_eq!(wr.reference_projected_points, None);
+    assert_eq!(wr.projected_covered_weeks, 1);
+    assert_eq!(wr.reference_projected_covered_weeks, 0);
+    assert_eq!(wr.last_season_covered_weeks, 2);
+    assert_eq!(wr.last_season_reference_covered_weeks, 1);
+    assert_eq!(wr.last_season_reference_points, Some(4.));
+    let wr2 = report
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap();
+    assert_eq!(wr2.projected_points, None);
+    assert_eq!(wr2.reference_projected_points, Some(50.));
+    let rb = report
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb")
+        .unwrap();
+    assert_eq!(rb.reference_projected_points, None);
+    assert!(draft_board_comparison(
+        &state,
+        "a",
+        &query(),
+        "unknown",
+        &StrategyRegistry::default()
+    )
+    .is_err());
+}
+
+#[test]
 fn flex_assignment_is_exact_and_uses_each_player_once() {
     let state = fixture();
     let lineup = optimize_lineup(
@@ -465,7 +792,10 @@ impl Strategy for NegativeStrategy {
 
 #[test]
 fn registered_strategy_appears_in_board_and_negative_scores_still_fill_lineup() {
-    let db = historical();
+    let mut db = historical();
+    let mut config = db.state.config.clone();
+    config.projection_source = Some("synthetic".into());
+    apply(&mut db, Action::Configure { config }, 3, 3);
     let mut registry = StrategyRegistry::default();
     registry.register(Box::new(NegativeStrategy)).unwrap();
     let board = draft_board_with_registry(&db.state, "a", &query(), &registry).unwrap();
@@ -701,6 +1031,14 @@ fn provider_columns_rescore_stats_report_partial_coverage_and_only_hide_presenta
         .find(|row| row.player.id == "rb")
         .unwrap();
     assert_eq!(row.projected_points, Some(8.));
+    assert_eq!(
+        initial.projection_sources[0].scoring_basis,
+        "Supplied points bound to their imported scoring configuration"
+    );
+    assert_eq!(
+        initial.projection_sources[1].scoring_basis,
+        "Raw stats rescored with league rules"
+    );
     assert_eq!(row.source_projections[1].points, Some(4.));
     assert_eq!(row.source_projections[1].covered_weeks, 1);
     assert_eq!(row.source_projections[1].expected_weeks, 18);

@@ -61,6 +61,8 @@ pub struct AnalysisParams {
     pub player: Option<String>,
     pub strategy: Option<String>,
     pub projection_source: Option<String>,
+    pub reference_scoring: Option<String>,
+    pub sort: Option<String>,
     pub q: Option<String>,
 }
 impl AnalysisParams {
@@ -197,6 +199,8 @@ pub fn fail(error: fff::Error, structured: bool) -> ! {
 }
 
 pub fn schema() -> Value {
+    let scoring_presets = [("non-ppr", "Non-PPR", 0.0), ("half-ppr", "Half PPR", 0.5), ("ppr", "PPR", 1.0)]
+        .map(|(id, label, receptions)| json!({"id":id,"label":label,"scoring":fff::Scoring {receptions,..Default::default()}}));
     json!({
         "schema_version":1,
         "endpoints": [
@@ -204,7 +208,7 @@ pub fn schema() -> Value {
             {"method":"GET","path":"/api/search","query":["q"]}, {"method":"GET","path":"/api/strategies"}, {"method":"GET","path":"/api/issues"},
             {"method":"GET","path":"/api/data/sources","query":["season","week","as_of"],"response":"SourceReport: revision, as_of, sources grouped by source/kind/season with weeks, players, records, earliest_known_at, latest_known_at, latest_effective_at. Omitted season includes all seasons. Counts include eligible revisions and unscoreable rows."},
             {"method":"GET","path":"/api/analysis/view","query":["season","week","as_of"]},
-            {"method":"GET","path":"/api/analysis/board","query":["season","week","as_of","team","strategy","projection_source"]},
+            {"method":"GET","path":"/api/analysis/board","query":["season","week","as_of","team","strategy","projection_source","sort","reference_scoring"]},
             {"method":"GET","path":"/api/analysis/team","query":["season","week","as_of","team"]},
             {"method":"GET","path":"/api/analysis/player","query":["season","week","as_of","player"]},
             {"method":"GET","path":"/api/analysis/waivers","query":["season","week","as_of","team","strategy"]},
@@ -228,6 +232,10 @@ pub fn schema() -> Value {
         ],
         "draft_repairs":"insert_draft_slot shifts occupied picks at/after pick later; remove_draft_slot deletes the occupant and shifts later picks earlier; move_pick moves to a hole or swaps occupants. All require draft unlocked and indices 1–10000. Affected pick teams follow the draft schedule; subsequent roster acquisitions and drops are preserved. remove_pick only clears a slot. correct_pick assigns a player to a slot.",
         "projection_columns":"Configure projection_columns=null for all imported sources, [] for none, or a source-name array. Visibility never changes strategy scoring. Board JSON includes every eligible source and per-player coverage/timestamps; projection_source sorts by one source. Season columns sum available weekly projections, flag incomplete coverage, and never manufacture weekly forecasts from season totals.",
+        "projection_selection":"LeagueConfig.projection_source=null explicitly blends each player's available weekly source projections with equal weights; a source name selects only that exact source for projected strategies, player/team analysis, moves and replay. Actuals and source comparison columns are unaffected. Missing selected-source forecasts stay unavailable; there is no fallback to another source. The board projection_source and analysis meta report the active selection. The board query projection_source sorts a comparison column and does not change the configured selection.",
+        "last_season_points":"Board last_season is the previous year. Rows include last_season_points and last_season_covered_weeks from that full season's actuals, independent of the current query week. Latest eligible known/effective/source revision wins per player/week; league scoring applies. Unknown totals remain null; partial totals retain coverage. Use sort=last_season_points or fff draft --sort last_season_points.",
+        "reference_scoring":"Optional board query reference_scoring=ppr|half-ppr|non-ppr (CLI --reference-scoring) adds reference_projected_points, reference_scores and last_season_reference_points. Every score is recomputed using the same evidence, selected source, roster and cutoff under the full reference preset, including replacement pools and feasible lineups. Primary ordering stays in league scoring. Equal full scoring rules skip comparison and return reference_scoring=null. Unavailable categories and mismatched scoring-bound points remain unavailable. These are app-calculated references, not provider-published totals or historical ratios.",
+        "scoring_presets": scoring_presets,
         "batch_limits":"1–100 add/drop/set_slot/trade actions; final roster is validated atomically",
         "roster_slots":"slot=null means bench or not yet assigned to a starter slot. Total capacity is starters plus bench_slots; draft picks begin unassigned. Locked starter assignments enforce eligibility and one player per slot.",
         "default_config":fff::LeagueConfig::default(),
@@ -282,11 +290,36 @@ pub fn read_operation(
             serde_json::to_value(rows)?
         }
         "board" => {
-            let mut board = fff::analysis::draft_board(&state, params.team(&state)?, &query)?;
-            if params.strategy.is_some() && params.projection_source.is_some() {
+            let mut board = if let Some(preset) = &params.reference_scoring {
+                fff::analysis::draft_board_comparison(
+                    &state,
+                    params.team(&state)?,
+                    &query,
+                    preset,
+                    &fff::analysis::StrategyRegistry::default(),
+                )?
+            } else {
+                fff::analysis::draft_board(&state, params.team(&state)?, &query)?
+            };
+            if usize::from(params.strategy.is_some())
+                + usize::from(params.projection_source.is_some())
+                + usize::from(params.sort.is_some())
+                > 1
+            {
                 return Err(fff::Error::Invalid(
-                    "Choose either strategy or projection_source sorting".into(),
+                    "Choose one of strategy, projection_source, or sort".into(),
                 ));
+            }
+            if let Some(sort) = &params.sort {
+                if sort != "last_season_points" {
+                    return Err(fff::Error::Invalid(format!("Unknown board sort {sort}")));
+                }
+                board.players.sort_by(|a, b| {
+                    b.last_season_points
+                        .partial_cmp(&a.last_season_points)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then(a.player.id.cmp(&b.player.id))
+                });
             }
             if let Some(source) = &params.projection_source {
                 if !board.projection_sources.iter().any(|s| &s.source == source) {
@@ -442,6 +475,7 @@ fn human_analysis(value: &Value) -> bool {
                 scalar(&source["latest_known_at"]),
                 scalar(&source["latest_effective_at"])
             );
+            println!("  {}", scalar(&source["scoring_basis"]));
         }
         println!("Times are Unix UTC seconds. Known means evidence availability/import; effective means projection valid-from or actual observation. Records include revisions and unscoreable rows.");
         return true;
@@ -529,13 +563,29 @@ fn human_analysis(value: &Value) -> bool {
                     scalar(&value["projected_starting_points"])
                 );
             }
+            if let Some(season) = value.get("last_season") {
+                println!("Last-season points: {season} actuals, rescored with league rules; coverage is known weeks.");
+            }
+            println!(
+                "Projection source: {}",
+                value["meta"]["projection_source"]
+                    .as_str()
+                    .unwrap_or("Equal-weight blend")
+            );
             let sources = value["visible_projection_sources"]
                 .as_array()
                 .map(|sources| sources.iter().filter_map(Value::as_str).collect::<Vec<_>>())
                 .unwrap_or_default();
+            if value["reference_scoring"].is_object() {
+                println!(
+                    "Reference: {} · {}",
+                    scalar(&value["reference_scoring"]["label"]),
+                    scalar(&value["reference_scoring"]["basis"])
+                );
+            }
             player_table_with_sources(players, &sources);
             if !sources.is_empty() {
-                println!("* Partial weekly coverage; missing points are unavailable. Column visibility does not change consensus scoring.");
+                println!("* Partial weekly coverage; missing points are unavailable. Column visibility does not change the configured projection source or scoring.");
             }
             if let Some(lineups) = value["lineups"].as_array() {
                 for lineup in lineups {
@@ -610,7 +660,7 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
         header.push_str(&format!(" {:>10}", "ACTUAL"));
     }
     if board {
-        header.push_str("       VOR   MARGINAL  OWNER / PICK");
+        header.push_str("       VOR   MARGINAL  LAST YEAR  WEEKS  OWNER / PICK");
     }
     if roster {
         header.push_str("  SLOT          SOURCE");
@@ -651,9 +701,11 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
                     .unwrap_or_else(|| "—".into())
             };
             line.push_str(&format!(
-                " {:>9} {:>10}  {} / {}",
+                " {:>9} {:>10} {:>10} {:>6}  {} / {}",
                 score("vor"),
                 score("roster_marginal"),
+                scalar(&row["last_season_points"]),
+                scalar(&row["last_season_covered_weeks"]),
                 scalar(&row["owner"]),
                 scalar(&row["pick"])
             ));
@@ -679,6 +731,26 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
             line.push_str(&format!("  {points:>14}"));
         }
         println!("{line}");
+        if row["reference_scores"]
+            .as_array()
+            .is_some_and(|scores| !scores.is_empty())
+        {
+            let reference_score = |id: &str| {
+                row["reference_scores"]
+                    .as_array()
+                    .and_then(|scores| scores.iter().find(|score| score["strategy"] == id))
+                    .map(|score| scalar(&score["value"]))
+                    .unwrap_or_else(|| "—".into())
+            };
+            println!(
+                "  Reference · projected {} · VOR {} · lineup gain {} · last season {} ({} weeks)",
+                scalar(&row["reference_projected_points"]),
+                reference_score("vor"),
+                reference_score("roster_marginal"),
+                scalar(&row["last_season_reference_points"]),
+                scalar(&row["last_season_reference_covered_weeks"])
+            );
+        }
     }
 }
 

@@ -33,7 +33,12 @@ fn sources_count_distinct_players_and_weeks_even_when_scoring_is_unavailable() {
         prior,
     ];
     assert!(state.evidence[0].scored(&state.config.scoring).is_none());
+    state.evidence[0].stats = Some(fff::StatLine::default());
     let report = data_sources(&state, None, None, 10);
+    assert_eq!(
+        report.scoring_fingerprint,
+        state.config.scoring.fingerprint()
+    );
     assert_eq!(report.sources.len(), 3);
     let projection = report
         .sources
@@ -43,6 +48,10 @@ fn sources_count_distinct_players_and_weeks_even_when_scoring_is_unavailable() {
     assert_eq!(projection.weeks, [1, 2]);
     assert_eq!(projection.players, 2);
     assert_eq!(projection.records, 4);
+    assert_eq!(
+        projection.scoring_basis,
+        "Mixed raw stats and scoring-bound supplied points"
+    );
     assert_eq!(projection.earliest_known_at, 2);
     assert_eq!(projection.latest_known_at, 5);
     assert_eq!(projection.latest_effective_at, 4);

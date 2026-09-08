@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { strategyLabel, strategyDescription } from '$lib/strategyDisplay';
+  import { scoringLabel } from '$lib/scoring';
   import { league, nextPick } from '$lib/league';
   import { matches, number, queryString } from '$lib/search';
   import PlayerName from '$lib/PlayerName.svelte';
@@ -8,7 +9,7 @@
   import DraftColumns from '$lib/DraftColumns.svelte';
   import type { DraftBoard } from '$lib/analysis';
   import Evidence from '$lib/Evidence.svelte';
-  import type { Player } from '$lib/types';
+  import type { LeagueState, Player } from '$lib/types';
   let sidebarTab = $state<'history' | 'field'>('history');
   let viewport: HTMLDivElement;
   let tableElement: HTMLTableElement;
@@ -38,8 +39,62 @@
   let board = $state<DraftBoard | null>(null);
   let analysisError = $state('');
   let boardRevision = $state(-1);
+  let boardCalculation = $state('');
   const snapshot = $derived($league.state!);
+  function calculationSignature(state: LeagueState) {
+    const config = state.config;
+    return JSON.stringify({
+      season: config.season,
+      source: config.projection_source ?? null,
+      scoring: Object.entries(config.scoring).sort(([a], [b]) => a.localeCompare(b)),
+      team: config.my_team ?? config.teams[0]?.id ?? '',
+      starters: config.starters,
+      bench: config.bench_slots,
+      limits: Object.entries(config.position_limits).sort(([a], [b]) => a.localeCompare(b)),
+    });
+  }
+  const calculation = $derived(calculationSignature(snapshot));
+  const matchingCalculation = $derived(boardCalculation === calculation);
+  const reference = $derived(matchingCalculation ? board?.reference_scoring : null);
   const turn = $derived(nextPick(snapshot));
+  const scoring = $derived(scoringLabel(snapshot.config.scoring));
+  const selectedSource = $derived(snapshot.config.projection_source ?? null);
+  const lastSeason = $derived(board?.last_season ?? snapshot.config.season - 1);
+  const rowsById = $derived(new Map(board?.players.map((row) => [row.player.id, row]) ?? []));
+  function selectProjectionSource(event: Event) {
+    const source = (event.currentTarget as HTMLSelectElement).value || null;
+    league.enqueue({
+      action: 'configure',
+      config: { ...snapshot.config, projection_source: source },
+    });
+  }
+  function lastSeasonValue(player: string) {
+    return matchingCalculation ? (rowsById.get(player)?.last_season_points ?? null) : null;
+  }
+  function referenceValue(player: string, strategy: string) {
+    if (!reference) return null;
+    const row = rowsById.get(player);
+    return row?.reference_scores?.find((score) => score.strategy === strategy)?.value ?? null;
+  }
+  function referenceTitle(player: string, strategy?: string) {
+    const explanation = strategy
+      ? rowsById.get(player)?.reference_scores?.find((score) => score.strategy === strategy)
+          ?.explanation
+      : 'Previous-season actual points under the reference rules.';
+    const row = rowsById.get(player);
+    const weeks = !strategy
+      ? row?.last_season_reference_covered_weeks
+      : strategy === 'projected'
+        ? row?.reference_projected_covered_weeks
+        : undefined;
+    return `${reference?.label} reference. ${reference?.basis}. ${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable evidence.`}`;
+  }
+  function lastSeasonTitle(player: string) {
+    if (!matchingCalculation) return `${lastSeason}: updating for current league rules`;
+    const row = rowsById.get(player);
+    if (row?.last_season_points == null) return `${lastSeason}: no eligible actual results`;
+    return `${lastSeason} actual points scored with ${scoring} league rules · ${row.last_season_covered_weeks} weeks with eligible actual results`;
+  }
   const myTeam = $derived(snapshot.config.my_team ?? snapshot.config.teams[0]?.id ?? '');
   $effect(() => {
     if (!sort) {
@@ -69,14 +124,13 @@
     ),
   );
   function sourceValue(player: string, source: string) {
-    return boardRevision === snapshot.revision ? sourceRows.get(player)?.get(source) : undefined;
+    return matchingCalculation ? sourceRows.get(player)?.get(source) : undefined;
   }
   function sourceTitle(player: string, source: string) {
-    if (boardRevision !== snapshot.revision)
-      return `${source}: updating for current league revision`;
+    if (!matchingCalculation) return `${source}: updating for current league revision`;
     const value = sourceValue(player, source);
     if (!value || value.points === null) return `${source}: no eligible projection`;
-    return `${source}: ${value.covered_weeks}/${value.expected_weeks} weeks; known ${new Date(value.latest_known_at * 1000).toISOString()}${value.covered_weeks < value.expected_weeks ? '; partial total' : ''}`;
+    return `${source}: ${scoring} league points; ${projectionSources.find((entry) => entry.source === source)?.scoring_basis ?? 'league-scored evidence'}; ${value.covered_weeks}/${value.expected_weeks} weeks; known ${new Date(value.latest_known_at * 1000).toISOString()}${value.covered_weeks < value.expected_weeks ? '; partial total' : ''}`;
   }
   $effect(() => {
     if (!board) return;
@@ -87,14 +141,24 @@
       sort = columns[0]?.id ?? 'name';
     else if (
       !sort.startsWith('source:') &&
-      !['name', 'position', 'nfl_team', 'bye_week'].includes(sort) &&
+      !['name', 'position', 'nfl_team', 'bye_week', 'last_season_points'].includes(sort) &&
       !columns.some((entry) => entry.id === sort)
     )
       sort = columns[0]?.id ?? 'name';
   });
   const scores = $derived(new Map(board?.players.map((r) => [r.player.id, r.scores]) ?? []));
+  function metricTitle(player: string, strategy: string) {
+    const explanation = scores
+      .get(player)
+      ?.find((score) => score.strategy === strategy)?.explanation;
+    const weeks =
+      strategy === 'projected' ? rowsById.get(player)?.projected_covered_weeks : undefined;
+    return `${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable forecasts.`}`;
+  }
   function value(player: string, strategy: string) {
-    return scores.get(player)?.find((s) => s.strategy === strategy)?.value ?? null;
+    return matchingCalculation
+      ? (scores.get(player)?.find((s) => s.strategy === strategy)?.value ?? null)
+      : null;
   }
   const unavailable = $derived(
     new Set([
@@ -113,13 +177,23 @@
           (showAssigned || !unavailable.has(p.id)),
       )
       .toSorted((a, b) => {
-        if (sort.startsWith('source:') || columns.some((s) => s.id === sort)) {
-          const av = sort.startsWith('source:')
-              ? (sourceValue(a.id, sort.slice(7))?.points ?? null)
-              : value(a.id, sort),
-            bv = sort.startsWith('source:')
-              ? (sourceValue(b.id, sort.slice(7))?.points ?? null)
-              : value(b.id, sort);
+        if (
+          sort === 'last_season_points' ||
+          sort.startsWith('source:') ||
+          columns.some((s) => s.id === sort)
+        ) {
+          const av =
+              sort === 'last_season_points'
+                ? lastSeasonValue(a.id)
+                : sort.startsWith('source:')
+                  ? (sourceValue(a.id, sort.slice(7))?.points ?? null)
+                  : value(a.id, sort),
+            bv =
+              sort === 'last_season_points'
+                ? lastSeasonValue(b.id)
+                : sort.startsWith('source:')
+                  ? (sourceValue(b.id, sort.slice(7))?.points ?? null)
+                  : value(b.id, sort);
           if (av === null) return bv === null ? 0 : 1;
           if (bv === null) return -1;
           return descending ? bv - av : av - bv;
@@ -149,6 +223,7 @@
     else {
       sort = column;
       descending =
+        column === 'last_season_points' ||
         column.startsWith('source:') ||
         (columns.find((s) => s.id === column)?.higher_is_better ?? false);
     }
@@ -167,14 +242,23 @@
   $effect(() => {
     const revision = snapshot.revision;
     const team = myTeam;
-    if (!team) return;
+    const requestedCalculation = calculation;
+    if (
+      !team ||
+      !$league.confirmed ||
+      calculationSignature($league.confirmed) !== requestedCalculation
+    )
+      return;
     let live = true;
     league
-      .get<DraftBoard>(`/api/analysis/board?${queryString(snapshot.config.season, '', team)}`)
+      .get<DraftBoard>(
+        `/api/analysis/board?${queryString(snapshot.config.season, '', team)}&reference_scoring=ppr`,
+      )
       .then((result) => {
         if (live) {
           board = result;
           boardRevision = revision;
+          boardCalculation = requestedCalculation;
           analysisError = '';
         }
       })
@@ -269,6 +353,26 @@
           >{players.length} players</span
         >
       </div>
+      <div class="draft-source-controls">
+        <label
+          >Projection source<select
+            aria-label="Projection source"
+            value={selectedSource ?? ''}
+            onchange={selectProjectionSource}
+          >
+            <option value="">Equal-weight blend</option>
+            {#if selectedSource && !projectionSources.some((source) => source.source === selectedSource)}<option
+                value={selectedSource}>{selectedSource} · no eligible data</option
+              >{/if}
+            {#each projectionSources as source}<option value={source.source}>{source.source}</option
+              >{/each}
+          </select></label
+        >
+        <small
+          >Sets Projected, Lineup gain and VOR. <a href="/settings">{scoring} league scoring →</a
+          ></small
+        >
+      </div>
       <DraftColumns
         {snapshot}
         sources={projectionSources}
@@ -276,11 +380,10 @@
       />
       <div class="draft-table-guide">
         <small
-          >{projectionSources.length === 1
-            ? `Forecast source: ${projectionSources[0].source}.`
-            : projectionSources.length > 1
-              ? `Forecasts average ${projectionSources.length} sources equally.`
-              : 'No forecast sources loaded.'} Metric definitions are in Columns.</small
+          >Analysis source: {selectedSource ?? 'Equal-weight blend of available sources'} · {scoring}
+          league points. Main values use exact league scoring.{' '}{#if reference}
+            Small {reference.label} figures use reference scoring rules; they are not necessarily provider-published
+            totals.{/if} Metric definitions are in Columns.</small
         >
         {#if horizontalMax > 1}
           <div class="table-navigation">
@@ -300,12 +403,14 @@
           </div>
         {/if}
       </div>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to focus this horizontal scroll region.) -->
       <div
         bind:this={viewport}
         id="draft-table-scroll"
         class="table-scroll"
         role="region"
         aria-label="Draft player table"
+        tabindex="0"
         style="max-height:640px"
         onscroll={(e) => {
           scrollTop = e.currentTarget.scrollTop;
@@ -321,7 +426,16 @@
                 ></th
               ><th><button onclick={() => sortBy('position')}>Pos</button></th><th
                 ><button onclick={() => sortBy('nfl_team')}>Team</button></th
-              ><th><button onclick={() => sortBy('bye_week')}>Bye</button></th
+              ><th><button onclick={() => sortBy('bye_week')}>Bye</button></th><th class="num"
+                ><button
+                  title={`Previous-season actual points, rescored with ${scoring} league rules`}
+                  onclick={() => sortBy('last_season_points')}
+                  >{lastSeason} points {sort === 'last_season_points'
+                    ? descending
+                      ? '↓'
+                      : '↑'
+                    : ''}</button
+                ></th
               >{#each columns as column}<th class="num"
                   ><button
                     title={`${column.label} · ${column.unit}. ${strategyDescription(column)}`}
@@ -332,8 +446,8 @@
                 >{/each}{#each sourceColumns as column}<th class="num"
                   ><button
                     onclick={() => sortBy(`source:${column.source}`)}
-                    title="Source projection points"
-                    >{column.source}
+                    title={`${column.source} · ${scoring} league points. ${column.scoring_basis}`}
+                    >{column.source}<small class="source-column-scoring">{scoring} points</small>
                     {sort === `source:${column.source}` ? (descending ? '↓' : '↑') : ''}</button
                   ></th
                 >{/each}<th>Assign to team</th></tr
@@ -341,17 +455,31 @@
           ><tbody
             >{#if start > 0}<tr aria-hidden="true"
                 ><td
-                  colspan={6 + columns.length + sourceColumns.length}
+                  colspan={7 + columns.length + sourceColumns.length}
                   style={`height:${start * 64}px;padding:0`}
                 ></td></tr
               >{/if}{#each visible as player, index (player.id)}<tr style="height:64px"
                 ><td class="muted">{start + index + 1}</td><td><PlayerName {player} /></td><td
                   ><span class="position {player.position}">{player.position}</span></td
-                ><td>{player.nfl_team}</td><td>{player.bye_week ?? '—'}</td
-                >{#each columns as column}<td
-                    class="num"
-                    title={scores.get(player.id)?.find((s) => s.strategy === column.id)
-                      ?.explanation}>{number(value(player.id, column.id))}</td
+                ><td>{player.nfl_team}</td><td>{player.bye_week ?? '—'}</td><td
+                  class="num"
+                  title={lastSeasonTitle(player.id)}
+                  ><span class="metric-primary">{number(lastSeasonValue(player.id))}</span
+                  >{#if reference}<small
+                      class="metric-reference"
+                      title={referenceTitle(player.id)}
+                      aria-label={`${number(rowsById.get(player.id)?.last_season_reference_points)} ${reference.label} reference`}
+                      >{number(rowsById.get(player.id)?.last_season_reference_points)}
+                      {reference.label}</small
+                    >{/if}</td
+                >{#each columns as column}<td class="num" title={metricTitle(player.id, column.id)}
+                    ><span class="metric-primary">{number(value(player.id, column.id))}</span
+                    >{#if reference}<small
+                        class="metric-reference"
+                        title={referenceTitle(player.id, column.id)}
+                        aria-label={`${number(referenceValue(player.id, column.id))} ${reference.label} reference`}
+                        >{number(referenceValue(player.id, column.id))} {reference.label}</small
+                      >{/if}</td
                   >{/each}{#each sourceColumns as column}
                   {@const projection = sourceValue(player.id, column.source)}
                   <td class="num" title={sourceTitle(player.id, column.source)}
@@ -379,14 +507,14 @@
                   </div></td
                 ></tr
               >{:else}<tr
-                ><td colspan={6 + columns.length + sourceColumns.length} class="empty"
+                ><td colspan={7 + columns.length + sourceColumns.length} class="empty"
                   >{Object.keys(snapshot.players).length
                     ? 'No matching players. Clear the search or change position.'
                     : 'Import a player pool and projections in Settings to start drafting.'}</td
                 ></tr
               >{/each}{#if players.length > start + 25}<tr aria-hidden="true"
                 ><td
-                  colspan={6 + columns.length + sourceColumns.length}
+                  colspan={7 + columns.length + sourceColumns.length}
                   style={`height:${(players.length - start - 25) * 64}px;padding:0`}
                 ></td></tr
               >{/if}</tbody
@@ -407,6 +535,10 @@
   <DraftSidebar
     {snapshot}
     bind:active={sidebarTab}
-    points={Object.fromEntries(board?.players.map((p) => [p.player.id, p.projected_points]) ?? [])}
+    points={Object.fromEntries(
+      matchingCalculation
+        ? (board?.players.map((p) => [p.player.id, p.projected_points]) ?? [])
+        : [],
+    )}
   />
 </div>

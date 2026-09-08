@@ -195,6 +195,23 @@ impl Default for Scoring {
     }
 }
 impl Scoring {
+    pub fn preset(id: &str) -> crate::Result<Self> {
+        let receptions = match id {
+            "non-ppr" => 0.0,
+            "half-ppr" => 0.5,
+            "ppr" => 1.0,
+            _ => {
+                return Err(crate::Error::Invalid(format!(
+                    "Unknown scoring preset: {id}"
+                )))
+            }
+        };
+        Ok(Self {
+            receptions,
+            ..Self::default()
+        })
+    }
+
     pub fn fingerprint(&self) -> String {
         let bytes = serde_json::to_vec(self).expect("Scoring serializes to JSON");
         let hash = bytes.iter().fold(0xcbf29ce484222325_u64, |hash, byte| {

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mock, players } from './fixture';
+import { fixture, mock, players } from './fixture';
 
 test('Settings shows imported source coverage and freshness without filling missing weeks', async ({
   page,
@@ -13,6 +13,7 @@ test('Settings shows imported source coverage and freshness without filling miss
         sources: [
           {
             source: 'ESPN weekly projections',
+            scoring_basis: 'Raw stats scored with league rules',
             kind: 'projection',
             season: 2026,
             weeks: [1, 2, 4],
@@ -73,4 +74,39 @@ test('source status recovers from failure and refreshes after an imported revisi
     .fill(JSON.stringify({ players: [players[0]], evidence: [] }));
   await page.getByRole('button', { name: 'Import data', exact: true }).click();
   await expect.poll(() => requests).toBeGreaterThan(previousRequests);
+});
+
+test('scoring presets save deliberately and advanced custom rules survive navigation', async ({
+  page,
+}) => {
+  const initial = fixture();
+  initial.config.scoring.passing_tds = 6;
+  const h = await mock(page, initial);
+  await page.goto('/settings');
+  const preset = page.getByRole('combobox', { name: 'Scoring format', exact: true });
+  await expect(preset).toHaveValue('custom');
+  const passingTds = page.getByLabel('passing tds', { exact: true });
+  await expect(passingTds).not.toBeVisible();
+  await page.getByText(/^Advanced scoring · all/).click();
+  await expect(passingTds).toHaveValue('6');
+  expect(h.commands).toHaveLength(0);
+  await preset.selectOption('half-ppr');
+  await expect(passingTds).toHaveValue('4');
+  await expect(page.getByLabel('receptions', { exact: true })).toHaveValue('0.5');
+  expect(h.snapshot.config.scoring.passing_tds).toBe(6);
+  await page.getByRole('button', { name: 'Save settings', exact: true }).click();
+  await expect.poll(() => h.snapshot.config.scoring.receptions).toBe(0.5);
+  await expect.poll(() => h.snapshot.config.scoring.passing_tds).toBe(4);
+  await page.reload();
+  await expect(preset).toHaveValue('half-ppr');
+  await expect(passingTds).not.toBeVisible();
+  await page.getByText(/^Advanced scoring · all/).click();
+  await passingTds.fill('6');
+  await expect(preset).toHaveValue('custom');
+  await page.getByRole('button', { name: 'Save settings', exact: true }).click();
+  await expect.poll(() => h.snapshot.config.scoring.passing_tds).toBe(6);
+  await page.reload();
+  await expect(preset).toHaveValue('custom');
+  await page.getByText(/^Advanced scoring · all/).click();
+  await expect(passingTds).toHaveValue('6');
 });

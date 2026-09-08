@@ -8,7 +8,7 @@
     strategies,
   }: {
     snapshot: LeagueState;
-    sources: { source: string; latest_known_at: number; players: number }[];
+    sources: { source: string; latest_known_at: number; players: number; scoring_basis: string }[];
     strategies: Strategy[];
   } = $props();
 
@@ -45,9 +45,10 @@
   <div class="draft-columns-options">
     <fieldset>
       <legend>Projection sources</legend>
+      <p>Optional comparison columns. The projection source selector controls the analysis.</p>
       {#each sources as source}
         <label
-          title={`${source.players} players · known ${new Date(source.latest_known_at * 1000).toISOString()}`}
+          title={`${source.players} players · known ${new Date(source.latest_known_at * 1000).toISOString()} · ${source.scoring_basis}`}
         >
           <input
             type="checkbox"
@@ -84,7 +85,8 @@
       {/each}
     </fieldset>
     <p>
-      Column visibility does not change the equal-weight projected mean. * marks a partial total.
+      Column visibility does not change the analysis source or league scoring. * marks a partial
+      total.
     </p>
   </div>
 </details>

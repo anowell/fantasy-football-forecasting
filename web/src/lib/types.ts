@@ -24,6 +24,7 @@ export interface LeagueConfig {
   bench_slots: number;
   scoring: Record<string, number>;
   strategies: string[];
+  projection_source: string | null;
   projection_columns: string[] | null;
   analysis_columns: string[] | null;
   draft_order: string[];

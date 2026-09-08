@@ -16,6 +16,11 @@ fn main() -> Result<()> {
         .get(4)
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(1);
+    let reference = args
+        .get(5)
+        .map(String::as_str)
+        .filter(|preset| *preset != "none");
+    let historical = args.get(6).is_some_and(|value| value == "history");
     if !(1..=16).contains(&sources) {
         return Err(fff::Error::Invalid(
             "Benchmark source count must be 1–16".into(),
@@ -23,6 +28,9 @@ fn main() -> Result<()> {
     }
     let preparation = Instant::now();
     let mut db = demo::sized_database(teams, players);
+    if reference.is_some() {
+        db.state.config.scoring.receptions = 0.5;
+    }
     if bound_points {
         let fingerprint = db.state.config.scoring.fingerprint();
         for entry in &mut db.state.evidence {
@@ -40,6 +48,20 @@ fn main() -> Result<()> {
             entry.source = format!("synthetic-provider-{source}");
             db.state.evidence.push(entry);
         }
+    }
+    if historical {
+        let actuals: Vec<_> = db
+            .state
+            .evidence
+            .iter()
+            .map(|entry| {
+                let mut actual = entry.clone();
+                actual.kind = fff::EvidenceKind::Actual;
+                actual.season -= 1;
+                actual
+            })
+            .collect();
+        db.state.evidence.extend(actuals);
     }
     for index in 0..(teams * 10).min(players) {
         db.state.rosters.push(RosterEntry {
@@ -61,7 +83,17 @@ fn main() -> Result<()> {
     let mut checksum = 0.0;
     for _ in 0..5 {
         let start = Instant::now();
-        let board = analysis::draft_board(&db.state, "brc", &query)?;
+        let board = if let Some(preset) = reference {
+            analysis::draft_board_comparison(
+                &db.state,
+                "brc",
+                &query,
+                preset,
+                &analysis::StrategyRegistry::default(),
+            )?
+        } else {
+            analysis::draft_board(&db.state, "brc", &query)?
+        };
         samples_ms.push(start.elapsed().as_secs_f64() * 1000.0);
         checksum += board
             .players
@@ -74,7 +106,7 @@ fn main() -> Result<()> {
     println!(
         "{}",
         serde_json::json!({"players":players,"teams":teams,"weeks":18,"sources":sources,"target_roster":10,"bound_points":bound_points,
-        "events_retained":db.events.len(),"evidence_rows":db.state.evidence.len(),"preparation_ms":preparation_ms,"board_samples_ms":samples_ms,"checksum":checksum})
+        "events_retained":db.events.len(),"evidence_rows":db.state.evidence.len(),"reference":reference,"historical_actuals":historical,"preparation_ms":preparation_ms,"board_samples_ms":samples_ms,"checksum":checksum})
     );
     Ok(())
 }
