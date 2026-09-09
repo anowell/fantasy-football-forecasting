@@ -56,7 +56,7 @@ enum Command {
         team: Option<String>,
         #[arg(long)]
         strategy: Option<String>,
-        #[arg(long, conflicts_with_all = ["strategy", "sort"])]
+        #[arg(long, conflicts_with_all = ["strategy", "sort"], help = "Sort by one provider column without changing the configured source selection")]
         projection_source: Option<String>,
         #[arg(long, value_parser = ["last_season_points"], conflicts_with_all = ["strategy", "projection_source"])]
         sort: Option<String>,

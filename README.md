@@ -19,14 +19,18 @@ totals and available weekly forecasts; a season total is never divided into week
 Season analysis prefers each source’s season total, falling back to its supplied
 weekly forecasts. Weekly analysis uses only forecasts for that week. When season
 totals contribute, Lineup gain compares one feasible season-total starting lineup
-rather than predicting weekly substitutions.
+rather than predicting weekly substitutions. With only weekly forecasts, Lineup
+gain retains week-by-week lineup optimization.
 Missing weeks and unsupported bonus categories remain unavailable. Explicitly
-partial forecasts omit unavailable standard stat contributions and show an
-approximation marker with the omitted categories; derived values retain that
-qualification. FFToday, for example, does not publish fumbles lost. ESPN's
-endpoint is undocumented; this integration does not use the preseason Clay PDF.
-On the Draft room, choose a projection source (or the explicit equal-weight
-blend) for Projected, lineup gain, and VOR. Source columns are optional comparisons.
+partial forecasts omit unavailable standard stat contributions and show a
+tooltip with the omitted categories; derived values retain that qualification.
+Draft table cells show plain numbers. FFToday, for example, does not publish
+fumbles lost. ESPN's endpoint is undocumented; this integration does not use the
+preseason Clay PDF.
+In the Draft room, select projection sources in Columns. Projected averages
+those sources; lineup gain and VOR use the same selection. Selecting none leaves
+forecast values unavailable. Missing provider values are excluded from the
+average, not replaced with zero.
 All raw stats, including last season's actual points, use your saved league
 scoring. Settings offers PPR, Half PPR, and Non-PPR presets with advanced custom
 weights; the API schema exposes the same preset values. When your rules differ

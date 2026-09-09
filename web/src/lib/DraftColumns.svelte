@@ -45,7 +45,10 @@
   <div class="draft-columns-options">
     <fieldset>
       <legend>Projection sources</legend>
-      <p>Optional comparison columns. The projection source selector controls the analysis.</p>
+      <p>
+        Selected sources appear as columns and are averaged for Projected, VOR and Lineup gain.
+        Select none to leave those forecasts unavailable.
+      </p>
       {#each sources as source}
         <label
           title={`${source.source} · ${source.players} players · known ${new Date(source.latest_known_at * 1000).toISOString()} · ${source.scoring_basis}`}
@@ -85,8 +88,8 @@
       {/each}
     </fieldset>
     <p>
-      Column visibility does not change the analysis source or league scoring. * marks a partial
-      total.
+      Analysis checkboxes only show or hide metrics. Coverage and omitted scoring inputs remain in
+      value tooltips and Strategy evidence.
     </p>
   </div>
 </details>

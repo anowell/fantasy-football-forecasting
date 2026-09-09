@@ -89,7 +89,7 @@ pub fn replay_with_registry(
                 analysis::optimize_lineup(&state, &roster, query, week)?
             } else {
                 let mut scored = state.clone();
-                scored.config.projection_source = None;
+                scored.config.projection_columns = None;
                 scored.evidence.retain(|entry| {
                     !(matches!(entry.kind, EvidenceKind::Projection)
                         && entry.week == Some(week)

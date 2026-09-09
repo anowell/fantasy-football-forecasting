@@ -45,7 +45,7 @@
     const config = state.config;
     return JSON.stringify({
       season: config.season,
-      source: config.projection_source ?? null,
+      sources: config.projection_columns == null ? null : [...config.projection_columns].sort(),
       scoring: Object.entries(config.scoring).sort(([a], [b]) => a.localeCompare(b)),
       team: config.my_team ?? config.teams[0]?.id ?? '',
       starters: config.starters,
@@ -58,16 +58,8 @@
   const reference = $derived(matchingCalculation ? board?.reference_scoring : null);
   const turn = $derived(nextPick(snapshot));
   const scoring = $derived(scoringLabel(snapshot.config.scoring));
-  const selectedSource = $derived(snapshot.config.projection_source ?? null);
   const lastSeason = $derived(board?.last_season ?? snapshot.config.season - 1);
   const rowsById = $derived(new Map(board?.players.map((row) => [row.player.id, row]) ?? []));
-  function selectProjectionSource(event: Event) {
-    const source = (event.currentTarget as HTMLSelectElement).value || null;
-    league.enqueue({
-      action: 'configure',
-      config: { ...snapshot.config, projection_source: source },
-    });
-  }
   function lastSeasonValue(player: string) {
     return matchingCalculation ? (rowsById.get(player)?.last_season_points ?? null) : null;
   }
@@ -125,6 +117,9 @@
     ),
   );
   const projectionSources = $derived(board?.projection_sources ?? []);
+  const selectedSourceNames = $derived(
+    snapshot.config.projection_columns ?? projectionSources.map((source) => source.source),
+  );
   const sourceColumns = $derived(
     projectionSources.filter(
       (entry) =>
@@ -370,36 +365,10 @@
           >{players.length} players</span
         >
       </div>
-      <div class="draft-source-controls">
-        <label
-          >Projection source<select
-            aria-label="Projection source"
-            value={selectedSource ?? ''}
-            onchange={selectProjectionSource}
-          >
-            <option value="">Equal-weight blend</option>
-            {#if selectedSource && !projectionSources.some((source) => source.source === selectedSource)}<option
-                value={selectedSource}>{selectedSource} · no eligible data</option
-              >{/if}
-            {#each projectionSources as source}<option value={source.source}>{source.source}</option
-              >{/each}
-          </select></label
-        >
-        <small
-          >Sets Projected, Lineup gain and VOR. <a href="/settings">{scoring} league scoring →</a
-          ></small
-        >
-      </div>
       {#if board?.meta.lineup_basis === 'season_total_proxy'}
         <p class="panel-body muted" style="padding:0 16px 12px;font-size:12px">
           Season forecasts: Lineup gain compares one feasible starting lineup using season totals.
           It does not model weekly substitutions.
-        </p>
-      {/if}
-      {#if board?.estimated_stats?.length}
-        <p class="panel-body muted" style="padding:0 16px 12px;font-size:12px">
-          ≈ Partial estimate: the source omits some scoring inputs. Hover a value for the omitted
-          categories; Lineup gain and VOR inherit uncertainty from the forecasts they compare.
         </p>
       {/if}
       <DraftColumns
@@ -409,8 +378,10 @@
       />
       <div class="draft-table-guide">
         <small
-          >Analysis source: {selectedSource ?? 'Equal-weight blend of available sources'} · {scoring}
-          league points. Main values apply league rules to available stats.{' '}{#if reference}
+          >Average of selected sources: {selectedSourceNames.length
+            ? selectedSourceNames.map(projectionSourceLabel).join(', ')
+            : 'none selected'} · <a href="/settings">{scoring} league points</a>. Main values apply
+          league rules to available stats.{' '}{#if reference}
             Small {reference.label} figures use reference scoring rules; they are not necessarily provider-published
             totals.{/if} Metric definitions are in Columns.</small
         >
@@ -502,32 +473,18 @@
                       {reference.label}</small
                     >{/if}</td
                 >{#each columns as column}<td class="num" title={metricTitle(player.id, column.id)}
-                    ><span class="metric-primary"
-                      >{value(player.id, column.id) != null &&
-                      estimatedStats(player.id, column.id).length
-                        ? '≈'
-                        : ''}{number(value(player.id, column.id))}</span
+                    ><span class="metric-primary">{number(value(player.id, column.id))}</span
                     >{#if reference}<small
                         class="metric-reference"
                         title={referenceTitle(player.id, column.id)}
                         aria-label={`${number(referenceValue(player.id, column.id))} ${reference.label} reference`}
-                        >{referenceValue(player.id, column.id) != null &&
-                        estimatedStats(player.id, column.id, true).length
-                          ? '≈'
-                          : ''}{number(referenceValue(player.id, column.id))}
+                        >{number(referenceValue(player.id, column.id))}
                         {reference.label}</small
                       >{/if}</td
                   >{/each}{#each sourceColumns as column}
                   {@const projection = sourceValue(player.id, column.source)}
                   <td class="num" title={sourceTitle(player.id, column.source)}
-                    >{projection?.points != null && projection.estimated_stats?.length
-                      ? '≈'
-                      : ''}{number(
-                      projection?.points,
-                    )}{#if projection?.points != null && projection.covered_weeks != null && projection.expected_weeks != null && projection.covered_weeks < projection.expected_weeks}<span
-                        class="partial-projection"
-                        aria-label="partial total">*</span
-                      >{/if}</td
+                    >{number(projection?.points)}</td
                   >
                 {/each}<td
                   ><div class="assignments">

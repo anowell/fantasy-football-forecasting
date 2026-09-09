@@ -17,7 +17,7 @@ for (const width of [1280, 390]) {
       route.fulfill({
         json: {
           team_id: 't1',
-          projection_source: null,
+          selected_projection_sources: null,
           last_season: 2025,
           strategies: [
             {
@@ -349,7 +349,7 @@ test('new strategy metadata becomes sortable columns without UI-specific code', 
   await expect(page.locator('.draft-table tbody tr').first()).toContainText('Josh Allen');
 });
 
-test('projection source columns sort independently, preserve choices and label partial or missing data', async ({
+test('selected projection columns control the average and preserve numeric sorting without symbols', async ({
   page,
 }) => {
   const initial = fixture();
@@ -360,11 +360,17 @@ test('projection source columns sort independently, preserve choices and label p
     [10, 30, null, 20],
     [40, 5, 15, null],
   ];
+  const projectedValues = () => {
+    const selected = h.snapshot.config.projection_columns;
+    if (selected === null || selected.length === 2) return [25, 17.5, 15, 20];
+    if (!selected.length) return [null, null, null, null];
+    return sourceValues[selected[0] === 'provider-alpha' ? 0 : 1];
+  };
   await page.route('**/api/analysis/board*', (route) =>
     route.fulfill({
       json: {
         team_id: 'brc',
-        projection_source: h.snapshot.config.projection_source,
+        selected_projection_sources: h.snapshot.config.projection_columns,
         last_season: 2025,
         strategies: [
           {
@@ -385,12 +391,16 @@ test('projection source columns sort independently, preserve choices and label p
           player,
           owner: null,
           pick: null,
-          projected_points: 30 - index * 4,
+          projected_points: projectedValues()[index],
           last_season_points: [305, 260, null, 320][index],
           last_season_covered_weeks: index === 2 ? 0 : 17,
           recent_points: null,
           scores: [
-            { strategy: 'projected', value: 30 - index * 4, explanation: 'Fixture consensus' },
+            {
+              strategy: 'projected',
+              value: projectedValues()[index],
+              explanation: 'Selected source average',
+            },
           ],
           source_projections: sources.map((source, sourceIndex) => ({
             source,
@@ -422,9 +432,6 @@ test('projection source columns sort independently, preserve choices and label p
   const beta = page.locator('th').getByRole('button', { name: /^provider-beta/ });
   await expect(alpha).toBeVisible();
   await expect(beta).toBeVisible();
-  const projectionSource = page.getByRole('combobox', { name: 'Projection source', exact: true });
-  await projectionSource.selectOption('provider-alpha');
-  await expect.poll(() => h.snapshot.config.projection_source).toBe('provider-alpha');
   expect(h.snapshot.config.projection_columns).toBeNull();
   await expect(alpha).toHaveAttribute('title', /PPR/);
   const lastSeason = page.locator('th').getByRole('button', { name: /2025 points/ });
@@ -441,7 +448,8 @@ test('projection source columns sort independently, preserve choices and label p
   await beta.click();
   await expect(page.locator('.draft-table tbody tr').first()).toContainText('Josh Allen');
   const allen = page.locator('.draft-table tbody tr').filter({ hasText: 'Josh Allen' });
-  await expect(allen.locator('td[title^="provider-alpha:"]')).toHaveText('10.0*');
+  await expect(allen.locator('.metric-primary').last()).toHaveText('25.0');
+  await expect(allen.locator('td[title^="provider-alpha:"]')).toHaveText('10.0');
   await expect(allen.locator('td[title^="provider-alpha:"]')).toHaveAttribute(
     'title',
     /1\/2 weeks.*partial total/,
@@ -454,8 +462,16 @@ test('projection source columns sort independently, preserve choices and label p
     .getByRole('checkbox', { name: 'provider-beta', exact: true })
     .uncheck();
   await expect.poll(() => h.snapshot.config.projection_columns).toEqual(['provider-alpha']);
-  expect(h.snapshot.config.projection_source).toBe('provider-alpha');
   await expect(beta).toHaveCount(0);
+  await expect(allen.locator('.metric-primary').last()).toHaveText('10.0');
+  const alphaCheckbox = page
+    .getByRole('group', { name: 'Projection sources', exact: true })
+    .getByRole('checkbox', { name: 'provider-alpha', exact: true });
+  await alphaCheckbox.uncheck();
+  await expect.poll(() => h.snapshot.config.projection_columns).toEqual([]);
+  await expect(allen.locator('.metric-primary').last()).toHaveText('—');
+  await alphaCheckbox.check();
+  await expect(allen.locator('.metric-primary').last()).toHaveText('10.0');
   await page
     .getByRole('group', { name: 'Analysis', exact: true })
     .getByRole('checkbox', { name: 'Projected', exact: true })
@@ -464,7 +480,6 @@ test('projection source columns sort independently, preserve choices and label p
   expect(h.snapshot.config.strategies).toEqual(['projected']);
   await page.reload();
   await expect(alpha).toBeVisible();
-  await expect(projectionSource).toHaveValue('provider-alpha');
   await expect(beta).toHaveCount(0);
   await expect(page.locator('th').getByRole('button', { name: /^Projected(?:\s|$)/ })).toHaveCount(
     0,
@@ -545,7 +560,7 @@ test('different scoring shows dimmed reference values while sorting by league po
       json: {
         team_id: 'brc',
         last_season: 2025,
-        projection_source: null,
+        selected_projection_sources: null,
         reference_scoring: {
           id: 'ppr',
           label: 'PPR',

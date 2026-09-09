@@ -231,8 +231,8 @@ pub fn schema() -> Value {
             {"action":"correct_pick","pick":1,"team":"team","player":"id"}, {"action":"remove_pick","pick":1}
         ],
         "draft_repairs":"insert_draft_slot shifts occupied picks at/after pick later; remove_draft_slot deletes the occupant and shifts later picks earlier; move_pick moves to a hole or swaps occupants. All require draft unlocked and indices 1–10000. Affected pick teams follow the draft schedule; subsequent roster acquisitions and drops are preserved. remove_pick only clears a slot. correct_pick assigns a player to a slot.",
-        "projection_columns":"Configure projection_columns=null for all imported sources, [] for none, or a source-name array. Visibility never changes strategy scoring. Board JSON includes every eligible source and per-player coverage/timestamps; projection_source sorts by one source. Season columns sum available weekly projections, flag incomplete coverage, and never manufacture weekly forecasts from season totals.",
-        "projection_selection":"LeagueConfig.projection_source=null explicitly blends each player's eligible source projections with equal weights; a source name selects only that exact source for projected strategies, player/team analysis, moves and replay. Actuals and source comparison columns are unaffected. Missing selected-source forecasts stay unavailable; there is no fallback to another source. The board projection_source and analysis meta report the active selection. The board query projection_source sorts a comparison column and does not change the configured selection.",
+        "projection_columns":"LeagueConfig.projection_columns controls both visible provider columns and the sources averaged for Projected, VOR, lineup gain, team/player forecasts, moves and reference scoring. null selects all imported sources; [] selects none and forecasts are unavailable; a name array selects exactly those sources. Missing or unscoreable player/source values are excluded from the mean, never replaced with zero or an unselected provider. Analysis-column visibility remains presentation-only.",
+        "projection_selection":"DraftBoard and AnalysisMeta.selected_projection_sources report the configured source selection; visible_projection_sources lists selected sources present at the cutoff. All provider metadata and source_projections remain available for source selection. Source selection never filters actuals. The board query projection_source sorts by a comparison column and does not change the configured source selection.",
         "last_season_points":"Board last_season is the previous year. Rows include last_season_points and last_season_covered_weeks from that full season's actuals, independent of the current query week. Latest eligible known/effective/source revision wins per player/week; league scoring applies. Unknown totals remain null; partial totals retain coverage. Use sort=last_season_points or fff draft --sort last_season_points.",
         "reference_scoring":"Optional board query reference_scoring=ppr|half-ppr|non-ppr (CLI --reference-scoring) adds reference_projected_points, reference_scores and last_season_reference_points. Every score is recomputed using the same evidence, selected source, roster and cutoff under the full reference preset, including replacement pools and feasible lineups. Primary ordering stays in league scoring. Equal full scoring rules skip comparison and return reference_scoring=null. Unavailable categories and mismatched scoring-bound points remain unavailable. These are app-calculated references, not provider-published totals or historical ratios.",
         "scoring_presets": scoring_presets,
@@ -584,12 +584,17 @@ fn human_analysis(value: &Value) -> bool {
             if let Some(season) = value.get("last_season") {
                 println!("Last-season points: {season} actuals, rescored with league rules; coverage is known weeks.");
             }
-            println!(
-                "Projection source: {}",
-                value["meta"]["projection_source"]
-                    .as_str()
-                    .unwrap_or("Equal-weight blend")
-            );
+            let selected = value["meta"]["selected_projection_sources"]
+                .as_array()
+                .map(|sources| {
+                    if sources.is_empty() {
+                        "None selected".into()
+                    } else {
+                        sources.iter().map(scalar).collect::<Vec<_>>().join(", ")
+                    }
+                })
+                .unwrap_or_else(|| "All imported sources".into());
+            println!("Projection sources: {selected} · equal-weight average of available selected values");
             let sources = value["visible_projection_sources"]
                 .as_array()
                 .map(|sources| sources.iter().filter_map(Value::as_str).collect::<Vec<_>>())
@@ -603,7 +608,7 @@ fn human_analysis(value: &Value) -> bool {
             }
             player_table_with_sources(players, &sources);
             if !sources.is_empty() {
-                println!("* Partial weekly coverage; missing points are unavailable. Column visibility does not change the configured projection source or scoring.");
+                println!("* Partial weekly coverage; missing points are unavailable. Selected source columns also control the projection average and derived scores.");
                 if let Some(metadata) = value["projection_sources"].as_array() {
                     for source in metadata.iter().filter(|source| {
                         source["horizons"].as_array().is_some_and(|horizons| {

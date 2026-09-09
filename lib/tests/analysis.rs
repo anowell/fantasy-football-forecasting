@@ -85,6 +85,257 @@ fn fixture() -> LeagueState {
 }
 
 #[test]
+fn seasonal_average_uses_provider_totals_with_unequal_weekly_coverage() {
+    let mut state = fixture();
+    state.evidence.clear();
+    state.rosters.clear();
+    state.config.scoring.receptions = 0.5;
+    state.config.projection_columns = Some(vec!["Alpha".into(), "Beta".into()]);
+    for (id, source, week, receptions) in [
+        ("rb", "Alpha", 1, 20.),
+        ("rb", "Alpha", 2, 40.),
+        ("rb", "Beta", 1, 60.),
+        ("rb", "Excluded", 1, 1000.),
+        ("rb2", "Alpha", 1, 50.),
+    ] {
+        let mut row = evidence(id, week, 0., EvidenceKind::Projection, 1);
+        row.source = source.into();
+        row.points = None;
+        row.stats = Some(StatLine {
+            receptions,
+            ..Default::default()
+        });
+        state.evidence.push(row);
+    }
+    let season = Query {
+        week: None,
+        ..query()
+    };
+    let board =
+        draft_board_comparison(&state, "a", &season, "ppr", &StrategyRegistry::default()).unwrap();
+    let row = board
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb")
+        .unwrap();
+    let selected: Vec<_> = row
+        .source_projections
+        .iter()
+        .filter(|source| ["Alpha", "Beta"].contains(&source.source.as_str()))
+        .collect();
+    assert_eq!(
+        selected
+            .iter()
+            .map(|source| source.points)
+            .collect::<Vec<_>>(),
+        vec![Some(30.), Some(30.)]
+    );
+    assert_eq!(
+        selected
+            .iter()
+            .map(|source| source.covered_weeks)
+            .collect::<Vec<_>>(),
+        vec![Some(2), Some(1)]
+    );
+    assert_eq!(row.projected_points, Some(30.));
+    assert_eq!(row.reference_projected_points, Some(60.));
+    assert_eq!(row.projected_covered_weeks, Some(2));
+    assert_eq!(
+        row.scores
+            .iter()
+            .find(|score| score.strategy == "vor")
+            .unwrap()
+            .value,
+        Some(5.)
+    );
+    assert_eq!(
+        row.reference_scores
+            .iter()
+            .find(|score| score.strategy == "vor")
+            .unwrap()
+            .value,
+        Some(10.)
+    );
+    assert_eq!(board.meta.lineup_basis, "weekly_lineups");
+    assert_eq!(
+        player_analysis(&state, "rb", &season)
+            .unwrap()
+            .projected_points,
+        Some(30.)
+    );
+    let week_one = Query {
+        week: Some(1),
+        ..query()
+    };
+    assert_eq!(
+        PreparedAnalysis::new(&state, &week_one).projected_total("rb"),
+        Some(20.)
+    );
+    assert_eq!(
+        PreparedAnalysis::new(&state, &query()).projected_total("rb"),
+        Some(20.)
+    );
+    // Real weekly lineup utility retains weekly averages, independently of season column totals.
+    let ids = vec!["rb".into()];
+    assert_eq!(
+        optimize_lineup(&state, &ids, &season, 1)
+            .unwrap()
+            .projected_points
+            + optimize_lineup(&state, &ids, &season, 2)
+                .unwrap()
+                .projected_points,
+        40.
+    );
+}
+
+#[test]
+fn selected_source_set_averages_available_values_and_keeps_reference_strategies_consistent() {
+    let mut state = fixture();
+    state.rosters.clear();
+    state.config.scoring.receptions = 0.5;
+    state.config.projection_columns = Some(vec!["Alpha".into(), "Beta".into()]);
+    state.players.insert("wr3".into(), player("wr3", "WR"));
+    for (source, id, receptions, receiving_yards, rushing_yards) in [
+        ("Alpha", "rb", 0., 0., 100.),
+        ("Beta", "rb", 0., 0., 200.),
+        ("Alpha", "te", 0., 300., 0.),
+        ("Beta", "te", 0., 200., 0.),
+        ("Alpha", "wr", 10., 0., 0.),
+        ("Beta", "wr", 2., 0., 0.),
+        ("Alpha", "wr2", 12., 0., 0.),
+        ("Beta", "wr2", 8., 0., 0.),
+        ("Alpha", "wr3", 0., 70., 0.),
+    ] {
+        let mut row = evidence(id, 2, 0., EvidenceKind::Projection, 1);
+        row.source = source.into();
+        row.points = None;
+        row.stats = Some(StatLine {
+            receptions,
+            receiving_yards,
+            rushing_yards,
+            ..Default::default()
+        });
+        state.evidence.push(row);
+    }
+    state
+        .evidence
+        .push(evidence("rb", 1, 3., EvidenceKind::Actual, 1));
+    let board =
+        draft_board_comparison(&state, "a", &query(), "ppr", &StrategyRegistry::default()).unwrap();
+    assert_eq!(
+        board.selected_projection_sources,
+        Some(vec!["Alpha".into(), "Beta".into()])
+    );
+    assert_eq!(board.visible_projection_sources, ["Alpha", "Beta"]);
+    assert_eq!(board.projection_sources.len(), 3);
+    let wr2 = board
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap();
+    assert_eq!(wr2.projected_points, Some(5.));
+    assert_eq!(wr2.reference_projected_points, Some(10.));
+    let value = |scores: &[StrategyScore], strategy| {
+        scores
+            .iter()
+            .find(|score| score.strategy == strategy)
+            .unwrap()
+            .value
+    };
+    assert_eq!(value(&wr2.scores, "vor"), Some(-2.));
+    assert_eq!(value(&wr2.reference_scores, "vor"), Some(3.));
+    assert_eq!(value(&wr2.scores, "roster_marginal"), Some(5.));
+    assert_eq!(value(&wr2.reference_scores, "roster_marginal"), Some(10.));
+    assert_eq!(
+        board
+            .players
+            .iter()
+            .find(|row| row.player.id == "wr3")
+            .unwrap()
+            .projected_points,
+        Some(7.)
+    );
+    let lineup = optimize_lineup(
+        &state,
+        &["rb".into(), "wr".into(), "te".into()],
+        &query(),
+        2,
+    )
+    .unwrap();
+    assert_eq!(lineup.projected_points, 40.);
+    state.config.projection_columns = Some(vec![]);
+    let none =
+        draft_board_comparison(&state, "a", &query(), "ppr", &StrategyRegistry::default()).unwrap();
+    assert!(none.players.iter().all(|row| row.projected_points.is_none()
+        && row.reference_projected_points.is_none()
+        && value(&row.scores, "vor").is_none()));
+    assert!(none
+        .meta
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("No projection sources selected")));
+    assert_eq!(
+        player_analysis(
+            &state,
+            "rb",
+            &Query {
+                week: Some(1),
+                ..query()
+            }
+        )
+        .unwrap()
+        .actual_points,
+        Some(3.)
+    );
+    state.config.projection_columns = Some(vec!["unknown".into()]);
+    let unknown = draft_board(&state, "a", &query()).unwrap();
+    assert!(unknown
+        .players
+        .iter()
+        .all(|row| row.projected_points.is_none()));
+    assert!(unknown.visible_projection_sources.is_empty());
+    assert_eq!(unknown.projection_sources.len(), 3);
+    state.config.projection_columns = None;
+    let all = draft_board(&state, "a", &query()).unwrap();
+    assert_eq!(
+        all.players
+            .iter()
+            .find(|row| row.player.id == "wr2")
+            .unwrap()
+            .projected_points,
+        Some(35. / 3.)
+    );
+    state.config.projection_columns = Some(vec!["Alpha".into(), "Beta".into()]);
+    for row in &mut state.evidence {
+        if row.kind == EvidenceKind::Projection && ["Alpha", "Beta"].contains(&row.source.as_str())
+        {
+            row.week = None;
+        }
+    }
+    let seasonal = draft_board_comparison(
+        &state,
+        "a",
+        &Query {
+            week: None,
+            ..query()
+        },
+        "ppr",
+        &StrategyRegistry::default(),
+    )
+    .unwrap();
+    let wr2 = seasonal
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap();
+    assert_eq!(wr2.projected_points, Some(5.));
+    assert_eq!(wr2.reference_projected_points, Some(10.));
+    assert_eq!(wr2.projected_covered_weeks, None);
+    assert_eq!(value(&wr2.scores, "vor"), Some(-2.));
+    assert_eq!(value(&wr2.reference_scores, "vor"), Some(3.));
+}
+
+#[test]
 fn explicit_season_totals_win_without_double_counting_or_entering_weekly_queries() {
     let mut state = fixture();
     for (id, points) in [
@@ -355,7 +606,7 @@ fn selected_source_controls_projected_vor_and_lineups_but_not_actuals_or_columns
     state
         .evidence
         .push(evidence("wr", 1, 7., EvidenceKind::Actual, 1));
-    state.config.projection_source = Some("synthetic".into());
+    state.config.projection_columns = Some(vec!["synthetic".into()]);
     let first = draft_board(&state, "a", &query()).unwrap();
     assert_eq!(first.meta.latest_known_at, Some(1));
     let row = first
@@ -379,7 +630,7 @@ fn selected_source_controls_projected_vor_and_lineups_but_not_actuals_or_columns
             .projected_points,
         40.
     );
-    state.config.projection_source = Some("Alternative".into());
+    state.config.projection_columns = Some(vec!["Alternative".into()]);
     let second = draft_board(&state, "a", &query()).unwrap();
     assert_eq!(second.meta.latest_known_at, Some(5));
     let row = second
@@ -387,7 +638,10 @@ fn selected_source_controls_projected_vor_and_lineups_but_not_actuals_or_columns
         .iter()
         .find(|row| row.player.id == "wr2")
         .unwrap();
-    assert_eq!(second.projection_source.as_deref(), Some("Alternative"));
+    assert_eq!(
+        second.selected_projection_sources,
+        Some(vec!["Alternative".into()])
+    );
     assert_eq!(row.projected_points, Some(5.));
     assert_eq!(row.source_projections.len(), 2);
     assert_eq!(
@@ -423,14 +677,14 @@ fn selected_source_controls_projected_vor_and_lineups_but_not_actuals_or_columns
         .actual_points,
         Some(7.)
     );
-    state.config.projection_source = None;
+    state.config.projection_columns = None;
     assert_eq!(
         player_analysis(&state, "wr", &query())
             .unwrap()
             .projected_points,
         Some(60.)
     );
-    state.config.projection_source = Some("No imported forecasts".into());
+    state.config.projection_columns = Some(vec!["No imported forecasts".into()]);
     assert!(player_analysis(&state, "wr", &query())
         .unwrap()
         .projected_points
@@ -492,7 +746,7 @@ fn last_season_actuals_deduplicate_rescore_and_keep_full_season_cutoff_coverage(
         .last_season_points
         .is_none());
     state.config.scoring.receptions = 0.5;
-    state.config.projection_source = Some("unrelated".into());
+    state.config.projection_columns = Some(vec!["unrelated".into()]);
     let rescored = draft_board(&state, "a", &query()).unwrap();
     let wr = rescored
         .players
@@ -507,7 +761,7 @@ fn last_season_actuals_deduplicate_rescore_and_keep_full_season_cutoff_coverage(
 fn scoring_reference_rebuilds_replacement_and_lineup_values_without_reordering() {
     let mut state = fixture();
     state.config.scoring.receptions = 2.;
-    state.config.projection_source = Some("selected".into());
+    state.config.projection_columns = Some(vec!["selected".into()]);
     state.evidence.clear();
     state.rosters.retain(|row| row.player_id != "wr");
     state.players.insert("wr3".into(), player("wr3", "WR"));
@@ -1048,7 +1302,7 @@ impl Strategy for NegativeStrategy {
 fn registered_strategy_appears_in_board_and_negative_scores_still_fill_lineup() {
     let mut db = historical();
     let mut config = db.state.config.clone();
-    config.projection_source = Some("synthetic".into());
+    config.projection_columns = Some(vec!["synthetic".into()]);
     apply(&mut db, Action::Configure { config }, 3, 3);
     let mut registry = StrategyRegistry::default();
     registry.register(Box::new(NegativeStrategy)).unwrap();
@@ -1261,7 +1515,7 @@ fn draft_source_columns_keep_latest_eligible_provider_values_and_do_not_fall_bac
 }
 
 #[test]
-fn provider_columns_rescore_stats_report_partial_coverage_and_only_hide_presentation() {
+fn selected_provider_columns_rescore_stats_report_coverage_and_control_analysis() {
     let mut state = fixture();
     state.evidence.clear();
     let mut stats = evidence("rb", 1, 0., EvidenceKind::Projection, 1);
@@ -1304,7 +1558,7 @@ fn provider_columns_rescore_stats_report_partial_coverage_and_only_hide_presenta
         .iter()
         .find(|row| row.player.id == "rb")
         .unwrap();
-    assert_eq!(selected_row.projected_points, row.projected_points);
+    assert_eq!(selected_row.projected_points, Some(4.));
     assert_eq!(selected_row.source_projections.len(), 2);
     state.config.projection_columns = Some(vec![]);
     state.config.scoring.receptions = 0.5;

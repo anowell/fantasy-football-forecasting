@@ -412,7 +412,16 @@ fn draft_provider_sorting_and_visible_columns_are_shared_with_cli_clients() {
     ];
     let board = success(cli(&path, env!("CARGO_BIN_EXE_fff"), &args));
     assert_eq!(board["players"][0]["player"]["id"], "p2");
-    assert_eq!(board["players"][1]["projected_points"], 20.);
+    assert_eq!(board["players"][1]["projected_points"], 10.);
+    assert_eq!(
+        board["selected_projection_sources"],
+        serde_json::json!(["Beta"])
+    );
+    assert_eq!(
+        board["meta"]["selected_projection_sources"],
+        serde_json::json!(["Beta"])
+    );
+    assert!(board.get("projection_source").is_none());
     assert_eq!(
         board["visible_projection_sources"],
         serde_json::json!(["Beta"])

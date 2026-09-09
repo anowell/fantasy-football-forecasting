@@ -175,15 +175,6 @@ pub fn validate_config(config: &LeagueConfig) -> Result<()> {
         return Err(invalid("My team and rival must differ"));
     }
     let order: BTreeSet<_> = config.draft_order.iter().collect();
-    if config
-        .projection_source
-        .as_ref()
-        .is_some_and(|source| source.trim().is_empty())
-    {
-        return Err(invalid(
-            "Projection source must be nonempty, or null for an equal-weight blend",
-        ));
-    }
     for columns in config
         .projection_columns
         .iter()

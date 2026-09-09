@@ -60,14 +60,13 @@ test('season forecasts identify omitted scoring inputs without inventing weekly 
   page,
 }) => {
   const initial = fixture();
-  initial.config.projection_source = 'FFToday projections';
   initial.config.projection_columns = ['FFToday projections'];
   await mock(page, initial);
   await page.route('**/api/analysis/board?*', (route) =>
     route.fulfill({
       json: {
         team_id: 'brc',
-        projection_source: 'FFToday projections',
+        selected_projection_sources: ['FFToday projections'],
         last_season: 2025,
         reference_scoring: null,
         estimated_stats: ['fumbles_lost'],
@@ -128,17 +127,14 @@ test('season forecasts identify omitted scoring inputs without inventing weekly 
     }),
   );
   await page.goto('/draft');
-  await expect(page.getByRole('combobox', { name: 'Projection source', exact: true })).toHaveValue(
-    'FFToday projections',
-  );
-  const metric = page.locator('.metric-primary').filter({ hasText: '≈310.0' });
+  const metric = page.locator('.metric-primary').filter({ hasText: '310.0' });
   await expect(metric).toBeVisible();
   await expect(metric.locator('..')).toHaveAttribute(
     'title',
     /omitted contributions for fumbles lost/,
   );
   const source = page.locator('td[title^="FFToday projections:"]').first();
-  await expect(source).toHaveText('≈310.0');
+  await expect(source).toHaveText('310.0');
   await expect(source).toHaveAttribute('title', /Full-season forecast/);
   await expect(source).not.toHaveAttribute('title', /null\/null|0 weeks/);
   await expect(page.getByText(/It does not model weekly substitutions/)).toBeVisible();

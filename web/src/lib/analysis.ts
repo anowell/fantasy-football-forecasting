@@ -1,7 +1,7 @@
 import type { Player, Strategy, Transfer } from './types';
 export interface AnalysisMeta {
   lineup_basis: 'season_total_proxy' | 'weekly_lineups';
-  projection_source: string | null;
+  selected_projection_sources: string[] | null;
   scoring_fingerprint: string;
   as_of: number;
   revision: number;
@@ -54,7 +54,7 @@ export interface DraftBoard {
   reference_estimated_stats: string[];
   team_id: string;
   strategies: Strategy[];
-  projection_source: string | null;
+  selected_projection_sources: string[] | null;
   last_season: number;
   reference_scoring: {
     id: string;

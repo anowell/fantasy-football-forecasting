@@ -59,7 +59,6 @@ export const fixture = (): LeagueState => ({
     bench_slots: 4,
     scoring: scoringPreset('ppr'),
     strategies: ['projected', 'vor'],
-    projection_source: null,
     projection_columns: null,
     analysis_columns: null,
     draft_order: ['brc', 'fox', 'owl', 'ram'],
@@ -124,7 +123,7 @@ export async function mock(page: Page, initial = fixture()) {
       return route.fulfill({
         json: {
           team_id: 'brc',
-          projection_source: snapshot.config.projection_source,
+          selected_projection_sources: snapshot.config.projection_columns,
           last_season: 2025,
           projection_sources: [],
           strategies,
