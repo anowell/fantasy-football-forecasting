@@ -27,6 +27,14 @@ import-espn season store="data/league.json":
     python3 scripts/import_espn.py --season {{season}} --players "{{store}}"
     cargo run -p fff-cli --bin fff -- --store "{{store}}" data import data/espn-import.json
 
+import-sleeper season store="data/league.json":
+    python3 scripts/import_sleeper.py --season {{season}} --players "{{store}}"
+    cargo run -p fff-cli --bin fff -- --store "{{store}}" data import data/sleeper-import.json
+
+import-fftoday season store="data/league.json":
+    python3 scripts/import_fftoday.py --season {{season}} --players "{{store}}"
+    cargo run -p fff-cli --bin fff -- --store "{{store}}" data import data/fftoday-import.json
+
 check:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets -- -D warnings
