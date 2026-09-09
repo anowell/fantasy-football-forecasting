@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { projectionSourceLabel, strategyLabel, strategyDescription } from '$lib/strategyDisplay';
+  import {
+    projectionSourceLabel,
+    strategyLabel,
+    strategyDescription,
+    espnRankFormatLabels,
+  } from '$lib/strategyDisplay';
   import { scoringLabel } from '$lib/scoring';
   import { league, nextPick } from '$lib/league';
   import { matches, number, queryString } from '$lib/search';
@@ -50,6 +55,7 @@
         a.localeCompare(b),
       ),
       vona: config.vona_model ?? 'roster_marginal',
+      espnRankFormat: config.espn_rank_format ?? 'ppr',
       sources: config.projection_columns == null ? null : [...config.projection_columns].sort(),
       scoring: Object.entries(config.scoring).sort(([a], [b]) => a.localeCompare(b)),
       team: config.my_team ?? config.teams[0]?.id ?? '',
@@ -63,6 +69,18 @@
   const reference = $derived(matchingCalculation ? board?.reference_scoring : null);
   const turn = $derived(nextPick(snapshot));
   const scoring = $derived(scoringLabel(snapshot.config.scoring));
+  const showEspnRank = $derived(
+    (snapshot.config.analysis_columns ?? snapshot.config.strategies).includes('espn_rank'),
+  );
+  const rankFormat = $derived(espnRankFormatLabels[snapshot.config.espn_rank_format ?? 'ppr']);
+  function rankValue(player: string) {
+    return matchingCalculation ? (rowsById.get(player)?.espn_rank ?? null) : null;
+  }
+  function rankTitle(player: string) {
+    if (!matchingCalculation) return `ESPN ${rankFormat} draft rank: updating`;
+    const row = rowsById.get(player);
+    return `ESPN ${rankFormat} overall draft rank · ${snapshot.config.season} pre-draft. Lower means earlier selection, not fantasy points or ADP.${row?.espn_rank == null ? ' No eligible rank.' : ''}${row?.espn_rank_effective_at != null ? ` Effective ${new Date(row.espn_rank_effective_at * 1000).toISOString()}.` : ''}${row?.espn_rank_known_at != null ? ` Imported/available ${new Date(row.espn_rank_known_at * 1000).toISOString()}.` : ''}`;
+  }
   const lastSeason = $derived(board?.last_season ?? snapshot.config.season - 1);
   const rowsById = $derived(new Map(board?.players.map((row) => [row.player.id, row]) ?? []));
   function lastSeasonValue(player: string) {
@@ -113,7 +131,10 @@
   $effect(() => {
     if (!sort) {
       sort = (snapshot.config.analysis_columns ?? snapshot.config.strategies)[0] ?? 'name';
-      descending = $league.strategies.find((s) => s.id === sort)?.higher_is_better ?? true;
+      descending =
+        sort === 'espn_rank'
+          ? false
+          : ($league.strategies.find((s) => s.id === sort)?.higher_is_better ?? true);
     }
   });
   const columns = $derived(
@@ -151,6 +172,10 @@
   }
   $effect(() => {
     if (!board) return;
+    if (sort === 'espn_rank') {
+      if (!showEspnRank) sort = columns[0]?.id ?? 'name';
+      return;
+    }
     if (
       sort.startsWith('source:') &&
       !sourceColumns.some((entry) => `source:${entry.source}` === sort)
@@ -217,22 +242,27 @@
       )
       .toSorted((a, b) => {
         if (
+          sort === 'espn_rank' ||
           sort === 'last_season_points' ||
           sort.startsWith('source:') ||
           columns.some((s) => s.id === sort)
         ) {
           const av =
-              sort === 'last_season_points'
-                ? lastSeasonValue(a.id)
-                : sort.startsWith('source:')
-                  ? (sourceValue(a.id, sort.slice(7))?.points ?? null)
-                  : value(a.id, sort),
+              sort === 'espn_rank'
+                ? rankValue(a.id)
+                : sort === 'last_season_points'
+                  ? lastSeasonValue(a.id)
+                  : sort.startsWith('source:')
+                    ? (sourceValue(a.id, sort.slice(7))?.points ?? null)
+                    : value(a.id, sort),
             bv =
-              sort === 'last_season_points'
-                ? lastSeasonValue(b.id)
-                : sort.startsWith('source:')
-                  ? (sourceValue(b.id, sort.slice(7))?.points ?? null)
-                  : value(b.id, sort);
+              sort === 'espn_rank'
+                ? rankValue(b.id)
+                : sort === 'last_season_points'
+                  ? lastSeasonValue(b.id)
+                  : sort.startsWith('source:')
+                    ? (sourceValue(b.id, sort.slice(7))?.points ?? null)
+                    : value(b.id, sort);
           if (av === null) return bv === null ? 0 : 1;
           if (bv === null) return -1;
           return descending ? bv - av : av - bv;
@@ -464,7 +494,15 @@
                       : '↑'
                     : ''}</button
                 ></th
-              >{#each columns as column}<th class="num"
+              >{#if showEspnRank}<th class="num"
+                  ><button
+                    onclick={() => sortBy('espn_rank')}
+                    title={`ESPN ${rankFormat} overall draft rank. Lower is earlier; not fantasy points or ADP.`}
+                    >ESPN rank {sort === 'espn_rank' ? (descending ? '↓' : '↑') : ''}<small
+                      class="metric-reference">{rankFormat}</small
+                    ></button
+                  ></th
+                >{/if}{#each columns as column}<th class="num"
                   ><button
                     title={`${column.label} · ${column.unit}. ${strategyDescription(column)}`}
                     onclick={() => sortBy(column.id)}
@@ -483,7 +521,7 @@
           ><tbody
             >{#if start > 0}<tr aria-hidden="true"
                 ><td
-                  colspan={7 + columns.length + sourceColumns.length}
+                  colspan={7 + columns.length + sourceColumns.length + Number(showEspnRank)}
                   style={`height:${start * 64}px;padding:0`}
                 ></td></tr
               >{/if}{#each visible as player, index (player.id)}<tr style="height:64px"
@@ -500,7 +538,11 @@
                       >{number(rowsById.get(player.id)?.last_season_reference_points)}
                       {reference.label}</small
                     >{/if}</td
-                >{#each columns as column}<td class="num" title={metricTitle(player.id, column.id)}
+                >{#if showEspnRank}<td class="num" title={rankTitle(player.id)}
+                    >{rankValue(player.id) ?? '—'}</td
+                  >{/if}{#each columns as column}<td
+                    class="num"
+                    title={metricTitle(player.id, column.id)}
                     ><span class="metric-primary">{number(value(player.id, column.id))}</span
                     >{#if reference}<small
                         class="metric-reference"
@@ -531,14 +573,16 @@
                   </div></td
                 ></tr
               >{:else}<tr
-                ><td colspan={7 + columns.length + sourceColumns.length} class="empty"
+                ><td
+                  colspan={7 + columns.length + sourceColumns.length + Number(showEspnRank)}
+                  class="empty"
                   >{Object.keys(snapshot.players).length
                     ? 'No matching players. Clear the search or change position.'
                     : 'Import a player pool and projections in Settings to start drafting.'}</td
                 ></tr
               >{/each}{#if players.length > start + 25}<tr aria-hidden="true"
                 ><td
-                  colspan={7 + columns.length + sourceColumns.length}
+                  colspan={7 + columns.length + sourceColumns.length + Number(showEspnRank)}
                   style={`height:${(players.length - start - 25) * 64}px;padding:0`}
                 ></td></tr
               >{/if}</tbody

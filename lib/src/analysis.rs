@@ -30,6 +30,7 @@ pub struct StrategyContext<'a> {
     pub prepared: PreparedAnalysis,
     roster: PreparedRoster,
     vona: std::sync::OnceLock<VonaPrepared>,
+    rankings: crate::rankings::PreparedRankings,
 }
 
 impl<'a> StrategyContext<'a> {
@@ -43,6 +44,7 @@ impl<'a> StrategyContext<'a> {
             prepared,
             roster,
             vona: std::sync::OnceLock::new(),
+            rankings: crate::rankings::PreparedRankings::new(state, query),
         })
     }
 }
@@ -519,6 +521,52 @@ struct VonaPrepared {
     baselines: BTreeMap<String, PositionalBaseline>,
 }
 
+fn starter_coverage_needs(state: &LeagueState, roster: &[String]) -> BTreeSet<String> {
+    let mut reachable = vec![false; 1 << state.config.starters.len()];
+    reachable[0] = true;
+    for id in roster {
+        let position = &state.players[id].position;
+        for mask in (0..reachable.len()).rev() {
+            if !reachable[mask] {
+                continue;
+            }
+            for (index, slot) in state.config.starters.iter().enumerate() {
+                if mask & (1 << index) == 0
+                    && slot
+                        .positions
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(position))
+                {
+                    reachable[mask | (1 << index)] = true;
+                }
+            }
+        }
+    }
+    let coverage = reachable
+        .iter()
+        .enumerate()
+        .filter(|(_, filled)| **filled)
+        .map(|(mask, _)| mask.count_ones())
+        .max()
+        .unwrap_or(0);
+    let mut needs = BTreeSet::new();
+    for (mask, filled) in reachable.iter().enumerate() {
+        if !filled || mask.count_ones() != coverage {
+            continue;
+        }
+        for (index, slot) in state.config.starters.iter().enumerate() {
+            if mask & (1 << index) == 0 {
+                needs.extend(
+                    slot.positions
+                        .iter()
+                        .map(|position| position.to_uppercase()),
+                );
+            }
+        }
+    }
+    needs
+}
+
 fn prepare_vona(context: &StrategyContext<'_>) -> VonaPrepared {
     let state = context.state;
     let model = state.config.vona_model;
@@ -533,10 +581,22 @@ fn prepare_vona(context: &StrategyContext<'_>) -> VonaPrepared {
         assumption: match model {
             VonaModel::RosterMarginal => "Conditional wait scenario: skip your current turn, then opponents select the greatest feasible projected starter gain, breaking ties by projected total and player ID. Compare each player with the best same-position survivor at your next turn; a surviving leader has zero urgency.",
             VonaModel::Projected => "Conditional wait scenario: skip your current turn, then opponents select the highest projected total they can legally roster. Compare each player with the best same-position survivor at your next turn; a surviving leader has zero urgency.",
+            VonaModel::EspnRank => "Conditional wait scenario: skip your current turn, then opponents choose the lowest ESPN pre-draft ordinal among legal ranked candidates. Ranks are not point estimates or ADP; missing ranks are excluded. No projection is required to select a ranked player.",
+            VonaModel::RosterNeedsEspnRank => "Conditional wait scenario: skip your current turn, then opponents prioritize candidates that increase feasible starter coverage by position eligibility, choosing the lowest ESPN pre-draft ordinal within that group. Once starters are covered, choose the lowest legal rank for the bench. This explicitly fills every starter slot before bench depth, including DST/K when configured. No projection is required; missing ranks are excluded.",
             VonaModel::SamePositionRun => "Position-run stress scenario: for each position, skip your current turn and assume intervening opponents prefer that position whenever legal, otherwise highest projected total. Compare with its best survivor; this is a stress case, not a probability.",
         }.into(), warnings: Vec::new(),
     };
     info.assumption.push_str(" The cursor follows the latest recorded pick; historical holes remain empty. Simulation ends at configured draft capacity even when editing is unlocked. No ADP or survival probability is inferred.");
+    let rank_model = matches!(model, VonaModel::EspnRank | VonaModel::RosterNeedsEspnRank);
+    if rank_model {
+        info.assumption.push_str(&format!(
+            " Ranking basis: {} ({}); it is independent of league scoring and reference rescoring.",
+            context.rankings.source.source, context.rankings.source.field
+        ));
+        if context.rankings.rows.len() < state.players.len() {
+            info.warnings.push("Some players have no eligible ESPN rank in the selected format; they are excluded from opponent choices. If ranked choices run out, VONA becomes unavailable.".into());
+        }
+    }
     let mut baselines = BTreeMap::new();
     let Some(current) = current else {
         info.warnings
@@ -603,6 +663,45 @@ fn prepare_vona(context: &StrategyContext<'_>) -> VonaPrepared {
             let roster = rosters.entry(turn.team_id.clone()).or_default();
             if roster.len() >= capacity {
                 continue;
+            }
+            if rank_model {
+                let needed = if model == VonaModel::RosterNeedsEspnRank {
+                    starter_coverage_needs(state, roster)
+                } else {
+                    BTreeSet::new()
+                };
+                let choice = context
+                    .rankings
+                    .rows
+                    .iter()
+                    .filter(|(id, _)| {
+                        if taken.contains(*id)
+                            || !positions.contains(&state.players[*id].position.to_uppercase())
+                        {
+                            return false;
+                        }
+                        let mut next = roster.clone();
+                        next.push((*id).clone());
+                        legal_roster(state, &next)
+                    })
+                    .max_by(|(a, ar), (b, br)| {
+                        let an = needed.contains(&state.players[*a].position.to_uppercase());
+                        let bn = needed.contains(&state.players[*b].position.to_uppercase());
+                        an.cmp(&bn)
+                            .then_with(|| br.rank.cmp(&ar.rank))
+                            .then_with(|| b.cmp(a))
+                    })
+                    .map(|(id, _)| id.clone());
+                if let Some(id) = choice {
+                    taken.insert(id.clone());
+                    roster.push(id);
+                    continue;
+                }
+                info.warnings.push(format!("No legal ranked candidate for {} at pick {}; the ranking scenario cannot be completed, so VONA is unavailable.", turn.team_id, turn.pick));
+                return VonaPrepared {
+                    context: info,
+                    baselines: BTreeMap::new(),
+                };
             }
             let prepared_roster = if model == VonaModel::RosterMarginal {
                 PreparedRoster::from_roster(state, roster.clone(), &context.prepared, false).ok()
@@ -921,6 +1020,9 @@ pub struct TeamAnalysis {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftRow {
+    pub espn_rank: Option<u32>,
+    pub espn_rank_known_at: Option<i64>,
+    pub espn_rank_effective_at: Option<i64>,
     pub vona_baseline_player_id: Option<String>,
     pub vona_baseline_points: Option<f64>,
     pub reference_vona_baseline_player_id: Option<String>,
@@ -973,6 +1075,7 @@ pub struct ProjectionSource {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftBoard {
+    pub espn_rank_source: crate::rankings::EspnRankSource,
     pub vor_baselines: Vec<PositionalBaseline>,
     pub reference_vor_baselines: Vec<PositionalBaseline>,
     pub vona: VonaContext,
@@ -1862,7 +1965,11 @@ pub fn draft_board_with_registry(
             .collect::<Result<_>>()?;
         let vona = context.vona.get_or_init(|| prepare_vona(&context));
         let next = vona.baselines.get(&player.position.to_uppercase());
+        let rank = context.rankings.rows.get(&player.id);
         rows.push(DraftRow {
+            espn_rank: rank.map(|entry| entry.rank),
+            espn_rank_known_at: rank.map(|entry| entry.known_at),
+            espn_rank_effective_at: rank.map(|entry| entry.effective_at),
             vona_baseline_player_id: next.and_then(|baseline| baseline.player_id.clone()),
             vona_baseline_points: next.and_then(|baseline| baseline.points),
             reference_vona_baseline_player_id: None,
@@ -1921,6 +2028,7 @@ pub fn draft_board_with_registry(
         meta.warnings.push(format!("{missing} players have no usable numeric projection; unknown production is not a zero-point forecast."));
     }
     Ok(DraftBoard {
+        espn_rank_source: context.rankings.source.clone(),
         vor_baselines: context.prepared.baselines.values().cloned().collect(),
         reference_vor_baselines: Vec::new(),
         vona: context

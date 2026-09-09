@@ -29,6 +29,7 @@ export function fixture(): LeagueState {
       vor_baseline: 'last_starter',
       vor_depth_overrides: {},
       vona_model: 'roster_marginal',
+      espn_rank_format: 'ppr',
       analysis_columns: null,
       draft_order: ['a', 'b'],
       snake: true,
@@ -58,6 +59,7 @@ export function fixture(): LeagueState {
       },
     },
     evidence: [],
+    rankings: [],
     rosters: [],
     draft: [],
   };

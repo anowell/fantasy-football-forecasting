@@ -330,6 +330,9 @@ pub fn snapshot(db: &Database, as_of: i64) -> Result<LeagueState> {
     state
         .evidence
         .retain(|e| e.known_at <= as_of && e.effective_at <= as_of);
+    state
+        .rankings
+        .retain(|row| row.known_at <= as_of && row.effective_at <= as_of);
     Ok(state)
 }
 
@@ -342,18 +345,20 @@ fn apply_action(
     match action {
         Action::Batch { actions } => {
             if actions.is_empty() || actions.len() > 100 {
-                return Err(invalid("Batch requires 1–100 roster operations"));
+                return Err(invalid("Batch requires 1–100 roster or import operations"));
             }
             for action in actions {
                 if !matches!(
                     action,
-                    Action::Add { .. }
+                    Action::Import { .. }
+                        | Action::ImportRankings { .. }
+                        | Action::Add { .. }
                         | Action::Drop { .. }
                         | Action::SetSlot { .. }
                         | Action::Trade { .. }
                 ) {
                     return Err(invalid(
-                        "Batches support add, drop, set_slot and trade only",
+                        "Batches support import, import_rankings, add, drop, set_slot and trade",
                     ));
                 }
                 if let Action::Add { source, .. } = action {
@@ -480,6 +485,9 @@ fn apply_action(
                     validate_roster(state, &team.id)?;
                 }
             }
+        }
+        Action::ImportRankings { rankings } => {
+            crate::rankings::import(state, rankings)?;
         }
         Action::CreateTeam { id, name } => {
             let mut config = state.config.clone();
@@ -923,6 +931,9 @@ pub fn validate_database(db: &Database) -> Result<()> {
                 "Draft contains invalid or duplicate picks or players",
             ));
         }
+    }
+    for ranking in &state.rankings {
+        crate::rankings::validate(state, ranking)?;
     }
     for evidence in &state.evidence {
         validate_estimates(evidence)?;

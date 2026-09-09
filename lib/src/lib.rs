@@ -2,6 +2,7 @@ pub mod analysis;
 pub mod demo;
 pub mod engine;
 pub mod model;
+pub mod rankings;
 pub mod replay;
 pub mod scoring;
 pub mod sources;

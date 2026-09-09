@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import ESPN's published weekly projections using its public fantasy frontend API."""
+"""Import ESPN weekly raw projections and separate overall draft-rank lists."""
 import argparse
 import hashlib
 import json
@@ -12,6 +12,7 @@ from import_nflverse import source as roster_source
 
 BASE = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons"
 SCHEMA_URL = "https://cdn1.espn.net/kona/2d26c1207d60-1.487/_next/static/commons/main-8f4fae007004824a918c.js"
+RANK_SCHEMA_URL = "https://cdn1.espn.net/kona/0155a883398e-1.488/_next/45191a84-e988-4795-b2b3-4280ad8d66ab/page/football/draft.js"
 POSITIONS = {1: "QB", 2: "RB", 3: "WR", 4: "TE", 5: "K", 16: "DST"}
 TEAM_ALIASES = {"WSH": "WAS", "JAC": "JAX", "LA": "LAR"}
 DIRECT = {
@@ -31,6 +32,7 @@ DEFENSE = {"defensive_sacks": 99, "defensive_interceptions": 95,
            "defensive_blocked_kicks": 97, "points_allowed_0": 89,
            "points_allowed_1_6": 90, "points_allowed_7_13": 91,
            "points_allowed_28_34": 123}
+RANK_FORMATS = {"PPR": "ppr", "STANDARD": "standard", "SUPERFLEX": "superflex", "ELIMINATION": "elimination"}
 LONG_BONUSES = [f"{kind}_long_td_count" for kind in ("passing", "rushing", "receiving")]
 
 
@@ -145,6 +147,32 @@ def normalize(payload, identities, players, season, weeks, retrieved_at):
     return evidence, absent
 
 
+def normalize_rankings(payload, identities, season, retrieved_at):
+    rankings, seen = [], set()
+    for player in payload:
+        identity = identities.get(player["id"])
+        if identity is None:
+            raise ValueError(f"ESPN returned an unrequested player: {player['id']}")
+        for provider_format, format_name in RANK_FORMATS.items():
+            row = player.get("draftRanksByRankType", {}).get(provider_format)
+            if row is None:
+                continue
+            rank = row.get("rank")
+            if isinstance(rank, bool) or not isinstance(rank, int) or not 1 <= rank <= 10000:
+                raise ValueError(f"Invalid ESPN draft rank for {identity}: {rank!r}")
+            if row.get("rankType") != provider_format or row.get("rankSourceId") != 0 or row.get("slotId") != 0:
+                raise ValueError(f"Unexpected ESPN overall draft-rank metadata for {identity}")
+            key = (identity, format_name)
+            if key in seen:
+                raise ValueError(f"Duplicate ESPN draft rank for {key}")
+            seen.add(key)
+            # ESPN's frontend uses these lists even when their internal published flag is false.
+            rankings.append({"player_id": identity, "season": season, "source": "ESPN draft rankings",
+                             "format": format_name, "rank": rank,
+                             "known_at": retrieved_at, "effective_at": retrieved_at})
+    return rankings
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--season", type=int, default=2026)
@@ -179,6 +207,7 @@ def main():
     if not identities:
         raise ValueError("No ESPN IDs match the existing canonical pool")
     sources, evidence, absent, returned, position_differences = [roster_manifest, settings_manifest], [], [], set(), []
+    rankings, ignored_rank_formats = [], set()
     ids = sorted(identities)
     for start in range(0, len(ids), 250):
         batch = ids[start:start + 250]
@@ -191,21 +220,35 @@ def main():
         batch_ids = {key: identities[key] for key in batch}
         records, missing = normalize(payload, batch_ids, players, args.season, weeks, manifest["retrieved_at"])
         evidence.extend(records)
+        rankings.extend(normalize_rankings(payload, batch_ids, args.season, manifest["retrieved_at"]))
+        ignored_rank_formats.update(key for player in payload for key in player.get("draftRanksByRankType", {}) if key not in RANK_FORMATS)
         absent.extend(missing)
         returned.update(player["id"] for player in payload)
         position_differences.extend({"player_id": identities[player["id"]],
                                      "canonical": players[identities[player["id"]]]["position"],
                                      "espn": POSITIONS.get(player["defaultPositionId"])} for player in payload
                                     if POSITIONS.get(player["defaultPositionId"]) != players[identities[player["id"]]]["position"])
-    if not evidence:
-        raise ValueError("ESPN returned no matching nonempty weekly projections; nothing written")
+    if not evidence and not rankings:
+        raise ValueError("ESPN returned no matching weekly projections or draft ranks; nothing written")
     evidence.sort(key=lambda row: (row["player_id"], row["week"]))
-    output = {"players": [], "evidence": evidence}
+    rankings.sort(key=lambda row: (row["format"], row["rank"], row["player_id"]))
+    rank_keys = {(row["player_id"], row["format"]) for row in rankings}
+    if len(rank_keys) != len(rankings):
+        raise ValueError("Multiple ESPN identities returned draft ranks for the same canonical player")
+    output = {"players": [], "evidence": evidence, "rankings": rankings}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     raw = (json.dumps(output, separators=(",", ":"), allow_nan=False) + "\n").encode()
     args.output.write_bytes(raw)
-    report = {"schema_version": 1, "importer": "espn-weekly-v1", "season": args.season, "weeks_requested": weeks,
+    report = {"schema_version": 1, "importer": "espn-weekly-and-draft-ranks-v2", "season": args.season, "weeks_requested": weeks,
               "sources": sources, "stat_schema_source": SCHEMA_URL,
+              "rank_schema_source": RANK_SCHEMA_URL,
+              "rank_field": "draftRanksByRankType.{PPR,STANDARD,SUPERFLEX,ELIMINATION}.rank",
+              "rank_formats": RANK_FORMATS,
+              "rankings": len(rankings),
+              "ranking_counts": {format_name: sum(row["format"] == format_name for row in rankings) for format_name in RANK_FORMATS.values()},
+              "players_with_rankings": len({row["player_id"] for row in rankings}),
+              "players_without_rankings": sorted(set(players) - {row["player_id"] for row in rankings}),
+              "ignored_rank_formats": sorted(ignored_rank_formats),
               "stat_mapping": DIRECT | SUMS | DEFENSE | {"defensive_tds": [93, 94], "points_allowed_35_plus": [124, 125], "opportunity": [23, 58]},
               "canonical_pool_sha256": hashlib.sha256(pool_raw).hexdigest(),
               "evidence": len(evidence), "players_with_projections": len({row["player_id"] for row in evidence}),
@@ -216,6 +259,12 @@ def main():
               "no_weekly_projections": sorted(set(absent) | {identities[key] for key in set(ids) - returned}),
               "output_sha256": hashlib.sha256(raw).hexdigest(), "elapsed_ms": (time.perf_counter() - started) * 1000,
               "notes": ["Publicly accessible ESPN fantasy frontend API; undocumented external contract and continued availability are not guaranteed.",
+                        "Draft ranks are separate overall provider ordinals, lower means earlier selection. They are not ADP, projected-points order, weekly positional expert ranks, or a probability of a player being available.",
+                        "Only draftRanksByRankType lists with rankSourceId=0 and slotId=0 are imported. ownership.averageDraftPosition and rankings[week] are deliberately not substituted.",
+                        "ESPN's draft frontend reads draftRanksByRankType[format].rank as editorialDraftRank, sorts its default player list by that value, then renumbers the full list. Raw provider ordinals can differ from displayed room numbering; custom preranks and user-selected sorts can also change the order.",
+                        "All returned PPR, STANDARD, SUPERFLEX and ELIMINATION lists retain their own format; no half-PPR list or custom-scoring adjustment is invented. Format is provider metadata, not proof of exact scoring weights.",
+                        "The internal published flag is false in the inspected draft-rank payloads; the frontend still uses these lists. That flag is retained in hashed raw payloads and does not filter ranks.",
+                        "Provider rank ties and gaps are preserved; the canonical pool can omit players in the full ESPN universe. Missing formats remain missing, and refresh omissions do not delete earlier imported ranks.",
                         "Only season-matching projected game rows are imported; actuals, season totals, ROS totals and empty bye rows are excluded.",
                         "Refresh updates published rows only. Importing this file retains prior forecasts wherever ESPN returns no replacement; omissions are not deletion events.",
                         "All 18 weeks means available explicit provider rows, never division of season totals. No individual model author is asserted.",
@@ -227,7 +276,7 @@ def main():
                         "Available defense bands use ESPN generic points-allowed stat IDs 89-125; D/ST-specific 188-196 are absent from this feed.",
                         "Raw stat projections are rescored under league settings; ESPN default fantasy points are not substituted."]}
     args.output.with_suffix(".manifest.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps({key: value for key, value in report.items() if key not in {"sources", "stat_mapping", "unmapped_players", "no_weekly_projections"}}, indent=2))
+    print(json.dumps({key: value for key, value in report.items() if key not in {"sources", "stat_mapping", "unmapped_players", "no_weekly_projections", "players_without_rankings"}}, indent=2))
 
 
 if __name__ == "__main__":

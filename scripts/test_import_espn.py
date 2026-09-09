@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from import_espn import cached_json, crosswalk, normalize, stat_line
+from import_espn import cached_json, crosswalk, normalize, normalize_rankings, stat_line
 
 
 class ProjectionNormalization(unittest.TestCase):
@@ -108,6 +108,66 @@ class IdentityAndCache(unittest.TestCase):
             (cache / "raw.json").write_bytes(b'[]')
             with self.assertRaisesRegex(ValueError, "Hash mismatch"):
                 cached_json(cache, "test", "url", {"week": 1}, True)
+
+
+class DraftRanks(unittest.TestCase):
+    @staticmethod
+    def player(rank=44, format_name="PPR", **changes):
+        row = {"rank": rank, "rankType": format_name, "rankSourceId": 0,
+               "slotId": 0, "published": False, "auctionValue": 18}
+        row.update(changes)
+        return {"id": 3916387, "draftRanksByRankType": {format_name: row},
+                "ownership": {"averageDraftPosition": 18.96},
+                "rankings": {"0": [{"rank": 2, "rankType": "PPR", "slotId": 0}]}}
+
+    def test_actual_lamar_shape_keeps_overall_rank_not_adp_or_positional_rank(self):
+        rows = normalize_rankings([self.player()], {3916387: "lamar"}, 2026, 42)
+        self.assertEqual(rows, [{"player_id": "lamar", "season": 2026,
+                                "source": "ESPN draft rankings", "format": "ppr",
+                                "rank": 44, "known_at": 42, "effective_at": 42}])
+        self.assertNotIn("points", rows[0])
+        self.assertNotIn("week", rows[0])
+
+    def test_all_provider_formats_remain_distinct_without_half_ppr_invention(self):
+        player = self.player()
+        for format_name, rank in [("STANDARD", 58), ("SUPERFLEX", 5), ("ELIMINATION", 31)]:
+            player["draftRanksByRankType"].update(self.player(rank, format_name)["draftRanksByRankType"])
+        rows = normalize_rankings([player], {3916387: "lamar"}, 2026, 42)
+        self.assertEqual({row["format"]: row["rank"] for row in rows},
+                         {"ppr": 44, "standard": 58, "superflex": 5, "elimination": 31})
+        self.assertNotIn("half-ppr", {row["format"] for row in rows})
+
+    def test_absent_rank_does_not_fall_back_to_adp_or_expert_rank(self):
+        player = self.player()
+        del player["draftRanksByRankType"]
+        self.assertEqual(normalize_rankings([player], {3916387: "lamar"}, 2026, 42), [])
+        player["draftRanksByRankType"] = {"UNRECOGNIZED": {"rank": 1}}
+        self.assertEqual(normalize_rankings([player], {3916387: "lamar"}, 2026, 42), [])
+
+    def test_unpublished_flag_is_preserved_as_source_semantics_not_exclusion(self):
+        player = self.player()
+        self.assertFalse(player["draftRanksByRankType"]["PPR"]["published"])
+        self.assertEqual(normalize_rankings([player], {3916387: "lamar"}, 2026, 42)[0]["rank"], 44)
+        player["draftRanksByRankType"]["PPR"]["published"] = True
+        self.assertEqual(normalize_rankings([player], {3916387: "lamar"}, 2026, 42)[0]["rank"], 44)
+
+    def test_invalid_ranks_wrong_metadata_duplicates_and_unknown_ids_fail(self):
+        for value in [0, -1, True, 1.5, "44", None, 10001]:
+            with self.assertRaisesRegex(ValueError, "Invalid ESPN draft rank"):
+                normalize_rankings([self.player(value)], {3916387: "lamar"}, 2026, 42)
+        for changes in [{"rankType": "STANDARD"}, {"rankSourceId": 7}, {"slotId": 2}]:
+            with self.assertRaisesRegex(ValueError, "metadata"):
+                normalize_rankings([self.player(**changes)], {3916387: "lamar"}, 2026, 42)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            normalize_rankings([self.player(), self.player()], {3916387: "lamar"}, 2026, 42)
+        with self.assertRaisesRegex(ValueError, "unrequested"):
+            normalize_rankings([self.player()], {}, 2026, 42)
+
+    def test_provider_ties_preserve_ordinals(self):
+        first, second = self.player(100), self.player(100)
+        second["id"] = 2
+        rows = normalize_rankings([first, second], {3916387: "first", 2: "second"}, 2026, 42)
+        self.assertEqual([row["rank"] for row in rows], [100, 100])
 
 
 if __name__ == "__main__":

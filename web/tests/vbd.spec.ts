@@ -18,10 +18,30 @@ for (const width of [1280, 390]) {
       'Assume passing the current pick; eligible opponents follow the selected policy.';
     await page.route('**/api/analysis/board*', (route) => {
       const config = h.snapshot.config;
-      const values = config.vona_model === 'same_position_run' ? [9, 0, 14, 2] : [12, 0, 6, 1];
+      const values =
+        config.vona_model === 'same_position_run'
+          ? [9, 0, 14, 2]
+          : config.vona_model === 'roster_needs_espn_rank'
+            ? [5, 8, 2, 15]
+            : config.vona_model === 'espn_rank'
+              ? [9, 4, 10, 2]
+              : [12, 0, 6, 1];
+      const ranks = config.espn_rank_format === 'standard' ? [4, 20, null, 6] : [18, 25, null, 3];
       return route.fulfill({
         json: {
           team_id: 'brc',
+          espn_rank_source: {
+            source: 'ESPN',
+            source_url:
+              'https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/2026/players',
+            field: `draftRanksByRankType.${config.espn_rank_format.toUpperCase()}.rank`,
+            format: config.espn_rank_format,
+            season: 2026,
+            horizon: 'pre_draft',
+            players: 3,
+            latest_known_at: 1788652800,
+            latest_effective_at: 1788640000,
+          },
           selected_projection_sources: config.projection_columns,
           last_season: 2025,
           reference_scoring: null,
@@ -50,6 +70,9 @@ for (const width of [1280, 390]) {
           },
           players: players.map((player, i) => ({
             player,
+            espn_rank: ranks[i],
+            espn_rank_known_at: ranks[i] == null ? null : 1788652800,
+            espn_rank_effective_at: ranks[i] == null ? null : 1788640000,
             owner: null,
             pick: null,
             projected_points: 30 - i * 4,
@@ -122,6 +145,56 @@ for (const width of [1280, 390]) {
       name: 'Opponent selection assumption',
       exact: true,
     });
+    await expect(model.locator('option')).toHaveText([
+      'Roster needs · projection',
+      'Roster needs · ESPN rank',
+      'Highest projected points',
+      'Highest ESPN rank',
+      'Same-position run',
+    ]);
+    for (const [value, first] of [
+      ['roster_needs_espn_rank', 'JaMarr Chase'],
+      ['espn_rank', 'Kenneth Walker'],
+    ] as const) {
+      await model.selectOption(value);
+      await expect.poll(() => h.snapshot.config.vona_model).toBe(value);
+      await expect(page.locator('.draft-table tbody tr').first()).toContainText(first);
+    }
+    const espnCheckbox = page.getByRole('checkbox', { name: 'ESPN rank', exact: true });
+    await espnCheckbox.check();
+    const espnHeader = page.locator('th').getByRole('button', { name: /^ESPN rank/ });
+    await espnHeader.click();
+    await expect(page.locator('.draft-table tbody tr').first()).toContainText('JaMarr Chase');
+    const walker = page.locator('.draft-table tbody tr').filter({ hasText: 'Kenneth Walker' });
+    await expect(walker.locator('td[title^="ESPN PPR overall draft rank"]')).toHaveText('—');
+    await expect(allen.locator('td[title^="ESPN PPR overall draft rank"]')).toHaveText('18');
+    await expect(allen.locator('td[title^="ESPN PPR overall draft rank"]')).toHaveAttribute(
+      'title',
+      /Lower means earlier.*not fantasy points or ADP.*Effective.*Imported\/available/,
+    );
+    await espnHeader.click();
+    await expect(page.locator('.draft-table tbody tr').first()).toContainText('Drake Maye');
+    await expect(page.locator('.draft-table tbody tr').last()).toContainText('Kenneth Walker');
+    await espnHeader.click();
+    const format = page.getByRole('combobox', { name: 'ESPN ranking format', exact: true });
+    await format.selectOption('standard');
+    await expect.poll(() => h.snapshot.config.espn_rank_format).toBe('standard');
+    await expect(page.locator('.draft-table tbody tr').first()).toContainText('Josh Allen');
+    await expect(allen.locator('td[title^="ESPN Standard overall draft rank"]')).toHaveText('4');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await page.screenshot({ path: `/tmp/fff-espn-rank-${width}.png`, fullPage: true });
+    expect(h.snapshot.config.projection_columns).toBeNull();
+    expect(h.snapshot.config.strategies).toEqual(['projected', 'vor']);
+    await page.reload();
+    await page.getByText('Columns', { exact: true }).click();
+    await expect(format).toHaveValue('standard');
+    await expect(espnCheckbox).toBeChecked();
+    await expect(model).toHaveValue('espn_rank');
+    await espnCheckbox.uncheck();
+    await expect(espnHeader).toHaveCount(0);
+    await vonaHeader.click();
     await model.selectOption('same_position_run');
     await expect.poll(() => h.snapshot.config.vona_model).toBe('same_position_run');
     await expect(page.locator('.draft-table tbody tr').first()).toContainText('Kenneth Walker');

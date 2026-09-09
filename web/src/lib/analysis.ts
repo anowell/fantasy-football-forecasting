@@ -1,4 +1,4 @@
-import type { Player, Strategy, Transfer } from './types';
+import type { EspnRankFormat, Player, Strategy, Transfer, VonaModel } from './types';
 export interface AnalysisMeta {
   lineup_basis: 'season_total_proxy' | 'weekly_lineups';
   selected_projection_sources: string[] | null;
@@ -57,7 +57,7 @@ export interface VorBaseline {
   basis: string;
 }
 export interface VonaContext {
-  model: 'roster_marginal' | 'projected' | 'same_position_run';
+  model: VonaModel;
   current_pick: number | null;
   next_pick: number | null;
   intervening_picks: { pick: number; team_id: string }[];
@@ -65,6 +65,17 @@ export interface VonaContext {
   warnings: string[];
 }
 export interface DraftBoard {
+  espn_rank_source: {
+    source: string;
+    source_url: string;
+    field: string;
+    format: EspnRankFormat;
+    season: number;
+    horizon: 'pre_draft';
+    players: number;
+    latest_known_at: number | null;
+    latest_effective_at: number | null;
+  };
   vor_baselines: VorBaseline[];
   reference_vor_baselines: VorBaseline[];
   vona: VonaContext;
@@ -91,6 +102,9 @@ export interface DraftBoard {
   visible_projection_sources: string[];
   players: {
     player: Player;
+    espn_rank: number | null;
+    espn_rank_known_at: number | null;
+    espn_rank_effective_at: number | null;
     vona_baseline_player_id: string | null;
     vona_baseline_points: number | null;
     reference_vona_baseline_player_id: string | null;

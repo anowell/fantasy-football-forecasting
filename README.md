@@ -35,11 +35,27 @@ Columns also configures VOR's shared positional baseline: the last starter in a
 feasible league-wide lineup (including flex), estimated waiver depth including
 bench allocation, or custom positional ranks. VONA compares each player with the
 best same-position survivor at your next turn under a selectable opponent policy:
-roster needs, highest projected points, or a same-position run stress scenario.
+roster needs by projected lineup gain, roster needs by ESPN rank, highest projected
+points, highest ESPN rank, or a same-position run stress scenario.
 The scenario accounts for snake order and assumes waiting instead of picking now;
 it is not an ADP-based probability. Earlier empty history slots are not replayed.
 Metric checkboxes are independent; value tooltips identify replacement players
-and the VONA scenario details show intervening picks.
+and the VONA scenario details show intervening picks. Record actual draft choices;
+opponent simulations are generated automatically from the selected policy and
+recomputed as the real draft changes.
+
+ESPN imports also capture separate overall draft ranks; Settings JSON import accepts
+the same optional `rankings` array as the CLI. Enable ESPN rank in
+Columns and choose the published list: PPR, Standard, Superflex, or Elimination.
+Lower ranks mean earlier draft preference, not more projected points or ADP.
+The list is not rescored for custom league settings and does not enter the
+selected-source projection average. The roster-needs rank policy fills feasible
+starting slots before selecting bench players by rank; both rank policies respect
+roster limits. Missing ranks remain unavailable and incomplete scenarios are
+disclosed. The source metadata identifies format, season and retrieval time.
+Ranks are ESPN provider defaults, which can differ from a personal draft queue
+or the selected sort in an ESPN league. Re-run `just import-espn 2026` to refresh
+forecasts and rankings together.
 All raw stats, including last season's actual points, use your saved league
 scoring. Settings offers PPR, Half PPR, and Non-PPR presets with advanced custom
 weights; the API schema exposes the same preset values. When your rules differ

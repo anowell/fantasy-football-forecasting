@@ -1,5 +1,6 @@
 <script lang="ts">
   import { league } from './league';
+  import { espnRankFormatLabels } from './strategyDisplay';
   import { number } from './search';
   import type { LeagueConfig, LeagueState } from './types';
   import type { DraftBoard } from './analysis';
@@ -84,19 +85,63 @@
     onchange={(event) =>
       configure({ vona_model: event.currentTarget.value as LeagueConfig['vona_model'] })}
   >
-    <option value="roster_marginal">Roster needs</option>
+    <option value="roster_marginal">Roster needs · projection</option>
+    <option value="roster_needs_espn_rank">Roster needs · ESPN rank</option>
     <option value="projected">Highest projected points</option>
+    <option value="espn_rank">Highest ESPN rank</option>
     <option value="same_position_run">Same-position run</option>
   </select>
   <p>
     {#if (snapshot.config.vona_model ?? 'roster_marginal') === 'roster_marginal'}Assume each
-      opponent picks for their starting lineup.
+      opponent picks to improve their projected starting lineup.
+    {:else if snapshot.config.vona_model === 'roster_needs_espn_rank'}Assume opponents fill eligible
+      starting slots, then choose the lowest available ESPN rank.
     {:else if snapshot.config.vona_model === 'projected'}Assume opponents choose the highest
       projected player.
+    {:else if snapshot.config.vona_model === 'espn_rank'}Assume opponents choose the lowest
+      available ESPN rank, within roster limits.
     {:else}Assume a run on the candidate’s position before your next turn.{/if}
     These are scenarios, not predictions or probabilities. The best remaining player at each position
     has zero waiting cost.
   </p>
+  <label for="espn-rank-format">ESPN ranking format</label>
+  <select
+    id="espn-rank-format"
+    value={snapshot.config.espn_rank_format ?? 'ppr'}
+    onchange={(event) =>
+      configure({
+        espn_rank_format: event.currentTarget.value as LeagueConfig['espn_rank_format'],
+      })}
+  >
+    {#each Object.entries(espnRankFormatLabels) as [value, label]}<option {value}>{label}</option
+      >{/each}
+  </select>
+  <p>
+    Rank 1 is first. ESPN ranks are draft-order preferences, not projected points or ADP. This
+    format is independent of your league scoring.
+  </p>
+  {#if board?.espn_rank_source}
+    <p>
+      {board.espn_rank_source.players
+        ? `${board.espn_rank_source.players} players ranked`
+        : 'No ESPN ranks loaded for this format'} · {board.espn_rank_source.season} pre-draft.
+      {#if board.espn_rank_source.latest_known_at != null}Imported/available {new Date(
+          board.espn_rank_source.latest_known_at * 1000,
+        ).toLocaleString()}.{/if}
+    </p>
+  {/if}
+  {#if board?.espn_rank_source}
+    <details>
+      <summary>ESPN rank provenance</summary>
+      <p>{board.espn_rank_source.source} · <code>{board.espn_rank_source.field}</code></p>
+      {#if board.espn_rank_source.latest_effective_at != null}<p>
+          Effective {new Date(board.espn_rank_source.latest_effective_at * 1000).toLocaleString()}.
+        </p>{/if}
+      <a href={board.espn_rank_source.source_url} target="_blank" rel="noreferrer"
+        >ESPN source API ↗</a
+      >
+    </details>
+  {/if}
   {#if board?.vona}
     <p class="vona-turn-context">
       {#if board.meta.revision !== snapshot.revision}<span>Updating · </span>{/if}

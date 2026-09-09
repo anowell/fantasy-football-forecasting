@@ -2,7 +2,7 @@
   import { league, message } from '$lib/league';
   import DataSources from '$lib/DataSources.svelte';
   import { SCORING_PRESETS, scoringLabel, scoringPreset, scoringPresetId } from '$lib/scoring';
-  import type { LeagueConfig, Player, Evidence } from '$lib/types';
+  import type { LeagueConfig, Player, Evidence, PlayerRanking, Action } from '$lib/types';
   let draft = $state<LeagueConfig | null>(null);
   let error = $state('');
   let info = $state('');
@@ -80,14 +80,28 @@
   }
   function importData() {
     try {
-      const data = JSON.parse(importText) as { players: Player[]; evidence: Evidence[] };
-      if (!Array.isArray(data.players) || !Array.isArray(data.evidence))
-        throw new Error('Import requires players and evidence arrays.');
-      league.enqueue(
-        { action: 'import', players: data.players, evidence: data.evidence },
-        'import',
+      const data = JSON.parse(importText) as {
+        players?: Player[];
+        evidence?: Evidence[];
+        rankings?: PlayerRanking[];
+      };
+      if (!data || typeof data !== 'object' || Array.isArray(data))
+        throw new Error('Import requires a JSON object with players, evidence or rankings arrays.');
+      const unknown = Object.keys(data).filter(
+        (key) => !['players', 'evidence', 'rankings'].includes(key),
       );
-      info = `Queued ${data.players.length} players and ${data.evidence.length} evidence records.`;
+      if (unknown.length) throw new Error(`Unknown import fields: ${unknown.join(', ')}.`);
+      const players = data.players === undefined ? [] : data.players;
+      const evidence = data.evidence === undefined ? [] : data.evidence;
+      const rankings = data.rankings === undefined ? [] : data.rankings;
+      if (!Array.isArray(players) || !Array.isArray(evidence) || !Array.isArray(rankings))
+        throw new Error('Players, evidence and rankings must be arrays when supplied.');
+      const importAction: Action = { action: 'import', players, evidence };
+      const action: Action = rankings.length
+        ? { action: 'batch', actions: [importAction, { action: 'import_rankings', rankings }] }
+        : importAction;
+      if (!league.enqueue(action, 'import')) return;
+      info = `Queued ${players.length} players, ${evidence.length} evidence records and ${rankings.length} rankings.`;
       error = '';
     } catch (e) {
       error = message(e);
@@ -292,9 +306,11 @@
   </div>
   <div class="panel-body stack">
     <p>
-      Import JSON containing <code>players</code> and <code>evidence</code> arrays. Use stable player
-      IDs, source names, and Unix-second known/effective timestamps. Projections accept stat lines or
-      explicitly league-scored points.
+      Import JSON with <code>players</code>, <code>evidence</code> and optional
+      <code>rankings</code> arrays. Omitted arrays are empty; rankings can be imported on their own. Use
+      stable player IDs, source names, and Unix-second known/effective timestamps. Projections accept
+      stat lines or explicitly league-scored points. Players, projections and rankings in one import save
+      together.
     </p>
     <label
       >Choose JSON file<input
@@ -305,7 +321,7 @@
     ><label
       >Or paste JSON<textarea
         bind:value={importText}
-        placeholder={'{"players": [], "evidence": []}'}></textarea></label
+        placeholder={'{"players": [], "evidence": [], "rankings": []}'}></textarea></label
     >
     <div class="action-row">
       <button class="primary" disabled={!importText.trim()} onclick={importData}>Import data</button

@@ -82,6 +82,7 @@ export function optimistic(state: LeagueState, command: CommandRequest): LeagueS
     for (const p of a.players) s.players[p.id] = p;
     s.evidence.push(...a.evidence);
   }
+  if (a.action === 'import_rankings') (s.rankings ??= []).push(...a.rankings);
   if (a.action === 'create_team') s.config.teams.push({ id: a.id, name: a.name });
   if (a.action === 'remove_team') {
     s.config.teams = s.config.teams.filter((t) => t.id !== a.team);

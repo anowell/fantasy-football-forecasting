@@ -1,4 +1,4 @@
-import type { Strategy } from './types';
+import type { EspnRankFormat, Strategy } from './types';
 
 export function projectionSourceLabel(source: string): string {
   switch (source) {
@@ -33,3 +33,10 @@ export function strategyLabel(strategy: Strategy): string {
 export function strategyDescription(strategy: Strategy): string {
   return descriptions[strategy.id] ?? `${strategy.label} · ${strategy.unit}`;
 }
+
+export const espnRankFormatLabels: Record<EspnRankFormat, string> = {
+  ppr: 'PPR',
+  standard: 'Standard',
+  superflex: 'Superflex',
+  elimination: 'Elimination',
+};

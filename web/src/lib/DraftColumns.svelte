@@ -72,6 +72,23 @@
     </fieldset>
     <fieldset>
       <legend>Analysis</legend>
+      <div class="draft-column-option">
+        <label>
+          <input
+            type="checkbox"
+            checked={(snapshot.config.analysis_columns ?? snapshot.config.strategies).includes(
+              'espn_rank',
+            )}
+            onchange={(event) => toggleStrategy('espn_rank', event.currentTarget.checked)}
+            aria-describedby="espn-rank-description"
+          />
+          <span>ESPN rank</span>
+        </label>
+        <small id="espn-rank-description"
+          >ESPN’s overall draft order. Lower ranks mean earlier selection, not more fantasy points.
+          Set its format below.</small
+        >
+      </div>
       {#each strategies as strategy}
         <div class="draft-column-option">
           <label title={strategy.unit}>

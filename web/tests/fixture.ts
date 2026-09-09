@@ -63,6 +63,7 @@ export const fixture = (): LeagueState => ({
     vor_baseline: 'last_starter',
     vor_depth_overrides: {},
     vona_model: 'roster_marginal',
+    espn_rank_format: 'ppr',
     analysis_columns: null,
     draft_order: ['brc', 'fox', 'owl', 'ram'],
     snake: true,
@@ -73,13 +74,16 @@ export const fixture = (): LeagueState => ({
   },
   players: Object.fromEntries(players.map((p) => [p.id, p])),
   evidence: [],
+  rankings: [],
   rosters: [],
   draft: [],
 });
-export async function mock(page: Page, initial = fixture()) {
+export async function mock(page: Page, initial = fixture(), options: { compact?: boolean } = {}) {
   let snapshot = initial;
   let offline = false;
   const commands: CommandRequest[] = [];
+  const responseSnapshot = () =>
+    options.compact ? { ...snapshot, evidence: [], rankings: [] } : snapshot;
   const strategies = [
     {
       id: 'projected',
@@ -108,7 +112,7 @@ export async function mock(page: Page, initial = fixture()) {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url()),
       path = url.pathname;
-    if (path === '/api/snapshot') return route.fulfill({ json: snapshot });
+    if (path === '/api/snapshot') return route.fulfill({ json: responseSnapshot() });
     if (path === '/api/strategies') return route.fulfill({ json: strategies });
     if (path === '/api/events')
       return route.fulfill({
@@ -120,7 +124,7 @@ export async function mock(page: Page, initial = fixture()) {
       commands.push(c);
       snapshot = optimistic(snapshot, c);
       snapshot.revision++;
-      return route.fulfill({ json: snapshot });
+      return route.fulfill({ json: responseSnapshot() });
     }
     if (path === '/api/analysis/board')
       return route.fulfill({

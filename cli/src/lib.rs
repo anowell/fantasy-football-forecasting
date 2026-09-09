@@ -204,7 +204,7 @@ pub fn schema() -> Value {
     json!({
         "schema_version":1,
         "endpoints": [
-            {"method":"GET","path":"/api/snapshot","response":"LeagueState with evidence omitted (empty array); use /api/export for raw data"}, {"method":"GET","path":"/api/export","response":"complete Database"}, {"method":"GET","path":"/api/events","query":["after"],"response":"Compact events; import arrays empty, player_count/evidence_count and summary included. Full canonical history: /api/export"},
+            {"method":"GET","path":"/api/snapshot","response":"LeagueState with evidence and rankings omitted (empty arrays); use /api/export for raw data"}, {"method":"GET","path":"/api/export","response":"complete Database"}, {"method":"GET","path":"/api/events","query":["after"],"response":"Compact events; import arrays empty, player_count/evidence_count and summary included. Full canonical history: /api/export"},
             {"method":"GET","path":"/api/search","query":["q"]}, {"method":"GET","path":"/api/strategies"}, {"method":"GET","path":"/api/issues"},
             {"method":"GET","path":"/api/data/sources","query":["season","week","as_of"],"response":"SourceReport: revision, as_of, sources grouped by source/kind/season with weeks, players, records, earliest_known_at, latest_known_at, latest_effective_at. Omitted season includes all seasons. Counts include eligible revisions and unscoreable rows."},
             {"method":"GET","path":"/api/analysis/view","query":["season","week","as_of"]},
@@ -220,7 +220,7 @@ pub fn schema() -> Value {
         ],
         "command_request":{"id":"unique retry-stable string","expected_revision":"optional integer, conflicts return HTTP 409","effective_at":"Unix UTC seconds","source":"string","reason":"optional string","action":"tagged action object"},
         "actions":[
-            {"action":"configure","config":"LeagueConfig"}, {"action":"import","players":[],"evidence":[]},
+            {"action":"configure","config":"LeagueConfig"}, {"action":"import","players":[],"evidence":[]}, {"action":"import_rankings","rankings":[]},
             {"action":"create_team","id":"team","name":"Team name"}, {"action":"remove_team","team":"team"},
             {"action":"add","team":"team","player":"canonical ID or current shorthand","slot":null,"source":"waivers"},
             {"action":"drop","team":"team","player":"id"}, {"action":"set_slot","team":"team","player":"id","slot":null},
@@ -232,12 +232,13 @@ pub fn schema() -> Value {
         ],
         "draft_repairs":"insert_draft_slot shifts occupied picks at/after pick later; remove_draft_slot deletes the occupant and shifts later picks earlier; move_pick moves to a hole or swaps occupants. All require draft unlocked and indices 1–10000. Affected pick teams follow the draft schedule; subsequent roster acquisitions and drops are preserved. remove_pick only clears a slot. correct_pick assigns a player to a slot.",
         "projection_columns":"LeagueConfig.projection_columns controls both visible provider columns and the sources averaged for Projected, VOR, VONA, lineup gain, team/player forecasts, moves and reference scoring. null selects all imported sources; [] selects none and forecasts are unavailable; a name array selects exactly those sources. Missing or unscoreable player/source values are excluded from the mean, never replaced with zero or an unselected provider. Analysis-column visibility remains presentation-only.",
-        "value_based_drafting":{"vor_baseline":["last_starter","waiver"],"vor_depth_overrides":"Map uppercase position to positive positional rank. Overrides either default; missing rank remains unknown.","last_starter":"Shared positional cutoff from highest-valued feasible league-wide starter allocation, including flex and position limits; rostered players remain in the pool.","waiver":"First position rank beyond estimated starter-plus-bench depth. Bench capacity is allocated proportionally to feasible starter demand, capped by position limits.","vona_model":["roster_marginal","projected","same_position_run"],"vona":"Conditional wait scenario: skip your current turn; simulate intervening scheduled picks from the next append cursor (historical holes remain empty) to your next turn, respecting snake, recorded slots, capacity and position limits. Off-clock includes the current opponent. Compare with the best same-position survivor. A surviving leader has zero urgency. No ADP/probability inferred."},
+        "value_based_drafting":{"vor_baseline":["last_starter","waiver"],"vor_depth_overrides":"Map uppercase position to positive positional rank. Overrides either default; missing rank remains unknown.","last_starter":"Shared positional cutoff from highest-valued feasible league-wide starter allocation, including flex and position limits; rostered players remain in the pool.","waiver":"First position rank beyond estimated starter-plus-bench depth. Bench capacity is allocated proportionally to feasible starter demand, capped by position limits.","vona_model":["roster_marginal","roster_needs_espn_rank","projected","espn_rank","same_position_run"],"vona":"Conditional wait scenario: skip your current turn; simulate intervening scheduled picks from the next append cursor (historical holes remain empty) to your next turn, respecting snake, recorded slots, capacity and position limits. Off-clock includes the current opponent. Compare with the best same-position survivor. A surviving leader has zero urgency. No ADP/probability inferred."},
         "projection_selection":"DraftBoard and AnalysisMeta.selected_projection_sources report the configured source selection; visible_projection_sources lists selected sources present at the cutoff. All provider metadata and source_projections remain available for source selection. Source selection never filters actuals. The board query projection_source sorts by a comparison column and does not change the configured source selection.",
+        "espn_rank":{"config":"espn_rank_format: ppr (default), standard, superflex or elimination. This is ESPN's pre-draft overall ordinal, not ADP, weekly expert rank or fantasy points. It is independent of league scoring and projection-source selection.","import":"fff data import accepts rankings[] beside players[] and evidence[], atomically. Each row: player_id, season, source='ESPN draft rankings', format, rank (1–10000), known_at, effective_at. Rankings have a pre_draft season horizon; no weekly rank is inferred. Both timestamps must satisfy the query cutoff; the import event must also have been known.","board":"Rows expose espn_rank, espn_rank_known_at and espn_rank_effective_at. Board espn_rank_source identifies format, season, horizon, raw field, source URL and freshness even when the rank column is hidden. sort=espn_rank / fff draft --sort espn_rank sorts ascending with unknown ranks last. analysis_columns may include espn_rank for column visibility.","rank_policy":"espn_rank chooses the best legal ranked candidate. roster_needs_espn_rank first prioritizes increasing feasible starter coverage by eligibility alone, then rank; it fills configured DST/K starter slots before bench depth. Ranked candidates need no points. Missing ranks are excluded; if the scenario runs out of legal ranked choices, VONA is unknown rather than simulating a pass. Reference scoring reuses the same ranking list; ranks are never transformed arithmetically."},
         "last_season_points":"Board last_season is the previous year. Rows include last_season_points and last_season_covered_weeks from that full season's actuals, independent of the current query week. Latest eligible known/effective/source revision wins per player/week; league scoring applies. Unknown totals remain null; partial totals retain coverage. Use sort=last_season_points or fff draft --sort last_season_points.",
         "reference_scoring":"Optional board query reference_scoring=ppr|half-ppr|non-ppr (CLI --reference-scoring) adds reference_projected_points, reference_scores and last_season_reference_points. Every score is recomputed using the same evidence, selected source, roster and cutoff under the full reference preset, including replacement pools and feasible lineups. Primary ordering stays in league scoring. Equal full scoring rules skip comparison and return reference_scoring=null. Unavailable categories and mismatched scoring-bound points remain unavailable. These are app-calculated references, not provider-published totals or historical ratios.",
         "scoring_presets": scoring_presets,
-        "batch_limits":"1–100 add/drop/set_slot/trade actions; final roster is validated atomically",
+        "batch_limits":"1–100 import/import_rankings/add/drop/set_slot/trade actions; final roster is validated atomically",
         "roster_slots":"slot=null means bench or not yet assigned to a starter slot. Total capacity is starters plus bench_slots; draft picks begin unassigned. Locked starter assignments enforce eligibility and one player per slot.",
         "default_config":fff::LeagueConfig::default(),
         "import_example":{"players":[{"id":"00-example","name":"Example Player","nfl_team":"SEA","number":32,"position":"RB","status":"active","bye_week":9}],"evidence":[{"player_id":"00-example","season":2026,"week":1,"kind":"projection","source":"your-provider","known_at":1788652800_i64,"effective_at":1788652800_i64,"stats":{"rushing_yards":75.0,"rushing_tds":0.5},"points":null,"opportunity":15.0,"unavailable_stats":[]}]},
@@ -314,15 +315,21 @@ pub fn read_operation(
                 ));
             }
             if let Some(sort) = &params.sort {
-                if sort != "last_season_points" {
-                    return Err(fff::Error::Invalid(format!("Unknown board sort {sort}")));
+                match sort.as_str() {
+                    "last_season_points" => board.players.sort_by(|a, b| {
+                        b.last_season_points
+                            .partial_cmp(&a.last_season_points)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                            .then(a.player.id.cmp(&b.player.id))
+                    }),
+                    "espn_rank" => board.players.sort_by(|a, b| {
+                        a.espn_rank
+                            .unwrap_or(u32::MAX)
+                            .cmp(&b.espn_rank.unwrap_or(u32::MAX))
+                            .then(a.player.id.cmp(&b.player.id))
+                    }),
+                    _ => return Err(fff::Error::Invalid(format!("Unknown board sort {sort}"))),
                 }
-                board.players.sort_by(|a, b| {
-                    b.last_season_points
-                        .partial_cmp(&a.last_season_points)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                        .then(a.player.id.cmp(&b.player.id))
-                });
             }
             if let Some(source) = &params.projection_source {
                 if !board.projection_sources.iter().any(|s| &s.source == source) {
@@ -596,6 +603,10 @@ fn human_analysis(value: &Value) -> bool {
                 })
                 .unwrap_or_else(|| "All imported sources".into());
             println!("Projection sources: {selected} · equal-weight average of available selected values");
+            if value["espn_rank_source"].is_object() {
+                let ranks = &value["espn_rank_source"];
+                println!("ESPN rank: {} · pre-draft season {} · {} ranked players · latest known {} · independent of league scoring", scalar(&ranks["format"]), scalar(&ranks["season"]), scalar(&ranks["players"]), scalar(&ranks["latest_known_at"]));
+            }
             if let Some(baselines) = value["vor_baselines"].as_array() {
                 println!("VOR baselines (shared league-wide cutoffs):");
                 for baseline in baselines {
@@ -716,7 +727,8 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
         header.push_str(&format!(" {:>10}", "ACTUAL"));
     }
     if board {
-        header.push_str("       VOR      VONA   MARGINAL  LAST YEAR  WEEKS  OWNER / PICK");
+        header
+            .push_str("  ESPN RANK       VOR      VONA   MARGINAL  LAST YEAR  WEEKS  OWNER / PICK");
     }
     if roster {
         header.push_str("  SLOT          SOURCE");
@@ -757,7 +769,8 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
                     .unwrap_or_else(|| "—".into())
             };
             line.push_str(&format!(
-                " {:>9} {:>9} {:>10} {:>10} {:>6}  {} / {}",
+                " {:>10} {:>9} {:>9} {:>10} {:>10} {:>6}  {} / {}",
+                scalar(&row["espn_rank"]),
                 score("vor"),
                 score("vona"),
                 score("roster_marginal"),

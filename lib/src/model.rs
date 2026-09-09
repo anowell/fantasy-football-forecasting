@@ -29,12 +29,36 @@ pub enum VonaModel {
     RosterMarginal,
     Projected,
     SamePositionRun,
+    RosterNeedsEspnRank,
+    EspnRank,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum RankingFormat {
+    Ppr,
+    Standard,
+    Superflex,
+    Elimination,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerRanking {
+    pub player_id: String,
+    pub season: u16,
+    pub source: String,
+    pub format: RankingFormat,
+    pub rank: u32,
+    pub known_at: i64,
+    pub effective_at: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 #[serde(deny_unknown_fields)]
 pub struct LeagueConfig {
+    pub espn_rank_format: RankingFormat,
     pub vor_baseline: VorBaseline,
     pub vor_depth_overrides: BTreeMap<String, usize>,
     pub vona_model: VonaModel,
@@ -59,6 +83,7 @@ pub struct LeagueConfig {
 impl Default for LeagueConfig {
     fn default() -> Self {
         Self {
+            espn_rank_format: RankingFormat::Ppr,
             vor_baseline: VorBaseline::LastStarter,
             vor_depth_overrides: BTreeMap::new(),
             vona_model: VonaModel::RosterMarginal,
@@ -204,6 +229,8 @@ pub struct LeagueState {
     pub config: LeagueConfig,
     pub players: BTreeMap<String, Player>,
     pub evidence: Vec<Evidence>,
+    #[serde(default)]
+    pub rankings: Vec<PlayerRanking>,
     pub rosters: Vec<RosterEntry>,
     pub draft: Vec<DraftPick>,
 }
@@ -246,6 +273,9 @@ pub enum Action {
         players: Vec<Player>,
         #[serde(default)]
         evidence: Vec<Evidence>,
+    },
+    ImportRankings {
+        rankings: Vec<PlayerRanking>,
     },
     CreateTeam {
         id: String,

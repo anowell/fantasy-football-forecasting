@@ -1,6 +1,85 @@
 import { expect, test } from '@playwright/test';
 import { fixture, mock, players } from './fixture';
 
+test('Settings imports players, projections and rankings atomically through compact snapshots', async ({
+  page,
+}) => {
+  const h = await mock(page, fixture(), { compact: true });
+  const player = { ...players[0], id: 'new-ranked-player', name: 'New Ranked Player' };
+  const evidence = {
+    player_id: player.id,
+    season: 2026,
+    week: 1,
+    kind: 'projection',
+    source: 'Imported projection',
+    known_at: 1788652800,
+    effective_at: 1788652800,
+    points: 24,
+    stats: null,
+    opportunity: null,
+  };
+  const ranking = {
+    player_id: player.id,
+    season: 2026,
+    source: 'ESPN draft rankings',
+    format: 'ppr',
+    rank: 7,
+    known_at: 1788652800,
+    effective_at: 1788652800,
+  };
+  await page.goto('/settings');
+  await page.getByLabel('Choose JSON file').setInputFiles({
+    name: 'espn-import.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({ players: [player], evidence: [evidence], rankings: [ranking] }),
+    ),
+  });
+  await page.getByRole('button', { name: 'Import data', exact: true }).click();
+  await expect.poll(() => h.commands.length).toBe(1);
+  expect(h.commands[0].action).toEqual({
+    action: 'batch',
+    actions: [
+      { action: 'import', players: [player], evidence: [evidence] },
+      { action: 'import_rankings', rankings: [ranking] },
+    ],
+  });
+  expect(h.snapshot.players[player.id]).toEqual(player);
+  expect(h.snapshot.evidence).toEqual([evidence]);
+  expect(h.snapshot.rankings).toEqual([ranking]);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const saved = JSON.parse(localStorage.getItem('fff-tempo-v1')!);
+        return {
+          pending: saved.pending.length,
+          evidence: saved.confirmed.evidence,
+          rankings: saved.confirmed.rankings,
+        };
+      }),
+    )
+    .toEqual({ pending: 0, evidence: [], rankings: [] });
+  await page.reload();
+  const updated = { ...ranking, rank: 6, known_at: ranking.known_at + 10 };
+  await page.getByLabel('Or paste JSON').fill(JSON.stringify({ rankings: [updated] }));
+  await page.getByRole('button', { name: 'Import data', exact: true }).click();
+  await expect.poll(() => h.commands.length).toBe(2);
+  expect(h.commands[1].action).toEqual({
+    action: 'batch',
+    actions: [
+      { action: 'import', players: [], evidence: [] },
+      { action: 'import_rankings', rankings: [updated] },
+    ],
+  });
+  expect(h.snapshot.rankings).toEqual([ranking, updated]);
+  await page.getByLabel('Or paste JSON').fill(JSON.stringify({ rankings: {} }));
+  await page.getByRole('button', { name: 'Import data', exact: true }).click();
+  await expect(
+    page.getByText('Players, evidence and rankings must be arrays when supplied.'),
+  ).toBeVisible();
+  expect(h.commands).toHaveLength(2);
+});
+
 test('Settings shows imported source coverage and freshness without filling missing weeks', async ({
   page,
 }) => {

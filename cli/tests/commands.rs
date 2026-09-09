@@ -500,3 +500,59 @@ fn draft_provider_sorting_and_visible_columns_are_shared_with_cli_clients() {
     .status
     .success());
 }
+
+#[test]
+fn ranking_file_import_and_ascending_cli_sort_keep_unknown_last_and_points_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("league.json");
+    let db = fff::demo::sized_database(4, 12);
+    let ids: Vec<_> = db.state.players.keys().take(2).cloned().collect();
+    fff::store::Store::new(&path).initialize(db).unwrap();
+    let before = success(cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &["draft", "--team", "brc"],
+    ));
+    let import = dir.path().join("ranks.json");
+    let rankings: Vec<_> = ids.iter().zip([9,2]).map(|(id,rank)|serde_json::json!({"player_id":id,"season":2026,"source":"ESPN draft rankings","format":"ppr","rank":rank,"known_at":1,"effective_at":1})).collect();
+    std::fs::write(
+        &import,
+        serde_json::to_vec(&serde_json::json!({"rankings":rankings})).unwrap(),
+    )
+    .unwrap();
+    success(cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &["data", "import", import.to_str().unwrap()],
+    ));
+    let ranked = success(cli(
+        &path,
+        env!("CARGO_BIN_EXE_fff"),
+        &["draft", "--team", "brc", "--sort", "espn_rank"],
+    ));
+    assert_eq!(ranked["players"][0]["player"]["id"], ids[1]);
+    assert_eq!(ranked["players"][0]["espn_rank"], 2);
+    assert_eq!(ranked["players"][1]["espn_rank"], 9);
+    assert!(ranked["players"].as_array().unwrap()[2..]
+        .iter()
+        .all(|row| row["espn_rank"].is_null()));
+    for row in ranked["players"].as_array().unwrap() {
+        let original = before["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|old| old["player"]["id"] == row["player"]["id"])
+            .unwrap();
+        assert_eq!(row["projected_points"], original["projected_points"]);
+    }
+    let text = Command::new(env!("CARGO_BIN_EXE_fff"))
+        .arg("--store")
+        .arg(&path)
+        .args(["draft", "--team", "brc", "--sort", "espn_rank"])
+        .output()
+        .unwrap();
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("ESPN RANK"));
+    assert!(text.contains("ESPN rank: ppr · pre-draft"));
+}

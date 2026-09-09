@@ -58,7 +58,7 @@ enum Command {
         strategy: Option<String>,
         #[arg(long, conflicts_with_all = ["strategy", "sort"], help = "Sort by one provider column without changing the configured source selection")]
         projection_source: Option<String>,
-        #[arg(long, value_parser = ["last_season_points"], conflicts_with_all = ["strategy", "projection_source"])]
+        #[arg(long, value_parser = ["last_season_points", "espn_rank"], conflicts_with_all = ["strategy", "projection_source"])]
         sort: Option<String>,
         #[arg(long, value_parser = ["ppr", "half-ppr", "non-ppr"])]
         reference_scoring: Option<String>,
@@ -141,6 +141,8 @@ struct Import {
     players: Vec<Player>,
     #[serde(default)]
     evidence: Vec<Evidence>,
+    #[serde(default)]
+    rankings: Vec<fff::PlayerRanking>,
 }
 
 fn run(args: &Args) -> fff::Result<()> {
@@ -281,9 +283,23 @@ fn run(args: &Args) -> fff::Result<()> {
         Command::Data(Data::Import { file }) => {
             let import: Import = read_json(file)?;
             serde_json::to_value(store.execute(args.common.request(
-                Action::Import {
-                    players: import.players,
-                    evidence: import.evidence,
+                if import.rankings.is_empty() {
+                    Action::Import {
+                        players: import.players,
+                        evidence: import.evidence,
+                    }
+                } else {
+                    Action::Batch {
+                        actions: vec![
+                            Action::Import {
+                                players: import.players,
+                                evidence: import.evidence,
+                            },
+                            Action::ImportRankings {
+                                rankings: import.rankings,
+                            },
+                        ],
+                    }
                 },
                 db.state.revision,
             ))?)?

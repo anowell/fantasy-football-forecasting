@@ -133,6 +133,7 @@ async fn snapshot(
     read(app, move |db| {
         let mut state = fff_cli::state_at(&db, params.as_of)?;
         state.evidence.clear();
+        state.rankings.clear();
         Ok(serde_json::to_value(state)?)
     })
     .await
@@ -156,11 +157,17 @@ async fn events(
     })
     .await
 }
-fn compact_event(event: &fff::Event) -> Value {
-    let compact_action = |action: &fff::Action| match action {
+fn compact_action(action: &fff::Action) -> Value {
+    match action {
         fff::Action::Import { .. } => json!({"action":"import","players":[],"evidence":[]}),
+        fff::Action::ImportRankings { .. } => json!({"action":"import_rankings","rankings":[]}),
+        fff::Action::Batch { actions } => {
+            json!({"action":"batch","actions":actions.iter().map(compact_action).collect::<Vec<_>>()})
+        }
         _ => serde_json::to_value(action).expect("persisted event serialization"),
-    };
+    }
+}
+fn compact_event(event: &fff::Event) -> Value {
     let mut value = json!({"revision":event.revision,"id":event.id,"recorded_at":event.recorded_at,"effective_at":event.effective_at,"source":event.source,"reason":event.reason,"action":compact_action(&event.action)});
     if let Some(requested) = &event.requested_action {
         value["requested_action"] = compact_action(requested);
@@ -197,6 +204,7 @@ async fn command(
         {
             let mut state = fff::store::Store::new(app.path).execute(request)?;
             state.evidence.clear();
+            state.rankings.clear();
             serde_json::to_value(state)
         }
         .map_err(fff::Error::from)
@@ -309,6 +317,41 @@ mod tests {
         assert_eq!(snapshot["revision"], 2);
         assert_eq!(snapshot["config"]["teams"].as_array().unwrap().len(), 2);
         assert_eq!(store.read().unwrap().events.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn rankings_sort_and_compact_import_preserve_full_provenance() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("league.json");
+        let db = fff::demo::sized_database(4, 12);
+        let id = db.state.players.keys().next().unwrap().clone();
+        let revision = db.state.revision;
+        fff::store::Store::new(&path).initialize(db).unwrap();
+        let app = router(&path);
+        let rank = json!({"player_id":id,"season":2026,"source":"ESPN draft rankings","format":"ppr","rank":4,"known_at":1,"effective_at":1});
+        let (status, response) = json_response(app.clone(), "POST", "/api/commands", json!({"id":"rank-import","effective_at":1,"source":"test","action":{"action":"batch","actions":[{"action":"import","players":[],"evidence":[]},{"action":"import_rankings","rankings":[rank]}]}})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(response["rankings"], json!([]));
+        let (_, board) = json_response(
+            app.clone(),
+            "GET",
+            "/api/analysis/board?team=brc&sort=espn_rank",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(board["players"][0]["player"]["id"], id);
+        assert_eq!(board["players"][0]["espn_rank"], 4);
+        assert_eq!(board["espn_rank_source"]["players"], 1);
+        let (_, events) = json_response(
+            app.clone(),
+            "GET",
+            &format!("/api/events?after={revision}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(events[0]["action"]["actions"][1]["rankings"], json!([]));
+        let (_, export) = json_response(app, "GET", "/api/export", Value::Null).await;
+        assert_eq!(export["state"]["rankings"][0], rank);
     }
 
     #[tokio::test]

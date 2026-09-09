@@ -15,6 +15,9 @@ export interface Slot {
   id: string;
   positions: string[];
 }
+export type EspnRankFormat = 'ppr' | 'standard' | 'superflex' | 'elimination';
+export type VonaModel =
+  'roster_marginal' | 'roster_needs_espn_rank' | 'projected' | 'espn_rank' | 'same_position_run';
 export interface LeagueConfig {
   name: string;
   season: number;
@@ -26,7 +29,8 @@ export interface LeagueConfig {
   strategies: string[];
   vor_baseline: 'last_starter' | 'waiver';
   vor_depth_overrides: Record<string, number>;
-  vona_model: 'roster_marginal' | 'projected' | 'same_position_run';
+  vona_model: VonaModel;
+  espn_rank_format: EspnRankFormat;
   projection_columns: string[] | null;
   analysis_columns: string[] | null;
   draft_order: string[];
@@ -64,7 +68,17 @@ export interface DraftPick {
   player_id: string;
   team_id: string;
 }
+export interface PlayerRanking {
+  player_id: string;
+  season: number;
+  source: string;
+  format: EspnRankFormat;
+  rank: number;
+  known_at: number;
+  effective_at: number;
+}
 export interface LeagueState {
+  rankings: PlayerRanking[];
   revision: number;
   config: LeagueConfig;
   players: Record<string, Player>;
@@ -76,6 +90,7 @@ export type Action =
   | { action: 'batch'; actions: Action[] }
   | { action: 'configure'; config: LeagueConfig }
   | { action: 'import'; players: Player[]; evidence: Evidence[] }
+  | { action: 'import_rankings'; rankings: PlayerRanking[] }
   | { action: 'create_team'; id: string; name: string }
   | { action: 'remove_team'; team: string }
   | { action: 'add'; team: string; player: string; slot: string | null; source: string }
