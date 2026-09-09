@@ -80,3 +80,13 @@ browser after changing stores. Use `just run --help`, `just manage --help`, and
 Project direction: [principles](docs/PRINCIPLES.md),
 [architecture](docs/ARCHITECTURE.md), [design](docs/DESIGN.md).
 Detailed setup, evidence, limitations, and acceptance: `runes show fff-cwq`.
+
+Breakout research uses a separate Python environment: create one with
+`python3 -m venv .venv-breakout`, then install
+`scripts/breakout/requirements.txt` with its pip. Run
+`just breakout-research .venv-breakout/bin/python ''` for the first download;
+omit the final argument to reproduce from verified local snapshots offline.
+`just breakout-check .venv-breakout/bin/python` tests cohort integrity and temporal
+separation. Tables, figures, hashes, and runtime measurements are written under
+`data/research/breakouts/`; these research outputs do not affect the draft board.
+The study and literature ledgers are linked from `runes show fff-33z`.

@@ -53,3 +53,14 @@ benchmark players="500" teams="8":
 
 reconcile:
     cargo run --release -p fff --example reconcile -- data/nflverse-import.json
+
+breakout-research python="python3" mode="--offline":
+    {{python}} scripts/breakout/dataset.py {{mode}}
+    {{python}} scripts/breakout/career.py
+    {{python}} scripts/breakout/environment.py {{mode}}
+    {{python}} scripts/breakout/pool_sensitivity.py
+    {{python}} scripts/breakout/usage_proxies.py
+    {{python}} scripts/breakout/plots.py
+
+breakout-check python="python3":
+    {{python}} -m unittest discover -s scripts/breakout -p 'test_*.py'
