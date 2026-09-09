@@ -8,6 +8,7 @@ export default defineConfig({
     'flows.spec.ts',
     'draft-repair.spec.ts',
     'sources.spec.ts',
+    'vbd.spec.ts',
     'draft-repair-performance.spec.ts',
   ],
   fullyParallel: false,

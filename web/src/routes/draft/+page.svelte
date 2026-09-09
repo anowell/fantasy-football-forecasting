@@ -45,6 +45,11 @@
     const config = state.config;
     return JSON.stringify({
       season: config.season,
+      vor: config.vor_baseline ?? 'last_starter',
+      depths: Object.entries(config.vor_depth_overrides ?? {}).sort(([a], [b]) =>
+        a.localeCompare(b),
+      ),
+      vona: config.vona_model ?? 'roster_marginal',
       sources: config.projection_columns == null ? null : [...config.projection_columns].sort(),
       scoring: Object.entries(config.scoring).sort(([a], [b]) => a.localeCompare(b)),
       team: config.my_team ?? config.teams[0]?.id ?? '',
@@ -96,7 +101,7 @@
       : strategy === 'projected'
         ? row?.reference_projected_covered_weeks
         : undefined;
-    return `${reference?.label} reference. ${reference?.basis}. ${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable evidence.`}${strategy ? estimateTitle(estimatedStats(player, strategy, true)) : ''}`;
+    return `${reference?.label} reference. ${reference?.basis}. ${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable evidence.`}${strategy ? estimateTitle(estimatedStats(player, strategy, true)) + baselineTitle(player, strategy, true) : ''}`;
   }
   function lastSeasonTitle(player: string) {
     if (!matchingCalculation) return `${lastSeason}: updating for current league rules`;
@@ -159,13 +164,35 @@
       sort = columns[0]?.id ?? 'name';
   });
   const scores = $derived(new Map(board?.players.map((r) => [r.player.id, r.scores]) ?? []));
+  function baselineTitle(player: string, strategy: string, isReference = false) {
+    if (!matchingCalculation) return '';
+    const row = rowsById.get(player);
+    if (strategy === 'vor') {
+      const baseline = (isReference ? board?.reference_vor_baselines : board?.vor_baselines)?.find(
+        (entry) => entry.position === row?.player.position,
+      );
+      if (!baseline) return '';
+      const name = baseline.player_id
+        ? (snapshot.players[baseline.player_id]?.name ?? baseline.player_id)
+        : 'unavailable';
+      return ` Baseline: ${name}${baseline.rank == null ? '' : ` (${baseline.position} #${baseline.rank})`}, ${number(baseline.points)} points. ${baseline.basis}`;
+    }
+    if (strategy === 'vona') {
+      const id = isReference
+        ? row?.reference_vona_baseline_player_id
+        : row?.vona_baseline_player_id;
+      const points = isReference ? row?.reference_vona_baseline_points : row?.vona_baseline_points;
+      return ` Next available: ${id ? (snapshot.players[id]?.name ?? id) : 'unavailable'}, ${number(points)} points. ${board?.vona?.assumption ?? ''}`;
+    }
+    return '';
+  }
   function metricTitle(player: string, strategy: string) {
     const explanation = scores
       .get(player)
       ?.find((score) => score.strategy === strategy)?.explanation;
     const weeks =
       strategy === 'projected' ? rowsById.get(player)?.projected_covered_weeks : undefined;
-    return `${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable forecasts.`}${estimateTitle(estimatedStats(player, strategy))}`;
+    return `${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable forecasts.`}${estimateTitle(estimatedStats(player, strategy))}${baselineTitle(player, strategy)}`;
   }
   function value(player: string, strategy: string) {
     return matchingCalculation
@@ -373,6 +400,7 @@
       {/if}
       <DraftColumns
         {snapshot}
+        board={matchingCalculation ? board : null}
         sources={projectionSources}
         strategies={board?.strategies ?? $league.strategies}
       />

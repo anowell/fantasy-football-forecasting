@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::model::*;
+pub use crate::vbd::{PositionalBaseline, SimulatedTurn, VonaContext};
 use crate::{Error, Result};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -28,6 +29,7 @@ pub struct StrategyContext<'a> {
     pub query: &'a Query,
     pub prepared: PreparedAnalysis,
     roster: PreparedRoster,
+    vona: std::sync::OnceLock<VonaPrepared>,
 }
 
 impl<'a> StrategyContext<'a> {
@@ -40,6 +42,7 @@ impl<'a> StrategyContext<'a> {
             query,
             prepared,
             roster,
+            vona: std::sync::OnceLock::new(),
         })
     }
 }
@@ -57,7 +60,7 @@ pub struct PreparedAnalysis {
     estimates: BTreeSet<String>,
     totals: BTreeMap<String, f64>,
     recent: BTreeMap<String, f64>,
-    replacements: BTreeMap<String, Vec<(String, f64)>>,
+    baselines: BTreeMap<String, PositionalBaseline>,
 }
 
 impl PreparedAnalysis {
@@ -205,33 +208,7 @@ impl PreparedAnalysis {
                 )
             })
             .collect();
-        let owned: BTreeSet<_> = state
-            .rosters
-            .iter()
-            .map(|entry| entry.player_id.as_str())
-            .collect();
-        let mut replacements: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
-        for player in state
-            .players
-            .values()
-            .filter(|player| !owned.contains(player.id.as_str()))
-        {
-            if let Some(points) = totals.get(&player.id) {
-                replacements
-                    .entry(player.position.to_uppercase())
-                    .or_default()
-                    .push((player.id.clone(), *points));
-            }
-        }
-        for players in replacements.values_mut() {
-            players.sort_by(|left, right| {
-                right
-                    .1
-                    .total_cmp(&left.1)
-                    .then_with(|| left.0.cmp(&right.0))
-            });
-            players.truncate(2);
-        }
+        let baselines = crate::vbd::positional_baselines(state, &totals);
         Self {
             weeks,
             target_week: query.week,
@@ -243,7 +220,7 @@ impl PreparedAnalysis {
             projections,
             totals,
             recent,
-            replacements,
+            baselines,
         }
     }
 
@@ -353,12 +330,21 @@ struct PreparedRoster {
 
 impl PreparedRoster {
     fn new(state: &LeagueState, team: &str, prepared: &PreparedAnalysis) -> Result<Self> {
-        let roster = roster_ids(state, team);
+        Self::from_roster(state, roster_ids(state, team), prepared, true)
+    }
+
+    fn from_roster(
+        state: &LeagueState,
+        roster: Vec<String>,
+        prepared: &PreparedAnalysis,
+        allow_drops: bool,
+    ) -> Result<Self> {
         let before_points = utility_prepared(state, &roster, prepared)?;
         let mut alternatives = vec![(None, roster.clone())];
         // Avoid drop preparation while an unconstrained draft roster has open space.
-        if roster.len() >= state.config.starters.len() + state.config.bench_slots
-            || !state.config.position_limits.is_empty()
+        if allow_drops
+            && (roster.len() >= state.config.starters.len() + state.config.bench_slots
+                || !state.config.position_limits.is_empty())
         {
             for player in &roster {
                 alternatives.push((
@@ -528,6 +514,180 @@ fn utility_prepared(
         .sum()
 }
 
+struct VonaPrepared {
+    context: VonaContext,
+    baselines: BTreeMap<String, PositionalBaseline>,
+}
+
+fn prepare_vona(context: &StrategyContext<'_>) -> VonaPrepared {
+    let state = context.state;
+    let model = state.config.vona_model;
+    let capacity = state.config.starters.len() + state.config.bench_slots;
+    let end = (state.config.draft_order.len() * capacity).min(10000) as u32;
+    let occupied: BTreeSet<_> = state.draft.iter().map(|pick| pick.pick).collect();
+    let current = crate::engine::next_pick(state)
+        .map(|turn| turn.pick)
+        .filter(|pick| *pick <= end);
+    let mut info = VonaContext {
+        model, current_pick: current, next_pick: None, intervening_picks: Vec::new(),
+        assumption: match model {
+            VonaModel::RosterMarginal => "Conditional wait scenario: skip your current turn, then opponents select the greatest feasible projected starter gain, breaking ties by projected total and player ID. Compare each player with the best same-position survivor at your next turn; a surviving leader has zero urgency.",
+            VonaModel::Projected => "Conditional wait scenario: skip your current turn, then opponents select the highest projected total they can legally roster. Compare each player with the best same-position survivor at your next turn; a surviving leader has zero urgency.",
+            VonaModel::SamePositionRun => "Position-run stress scenario: for each position, skip your current turn and assume intervening opponents prefer that position whenever legal, otherwise highest projected total. Compare with its best survivor; this is a stress case, not a probability.",
+        }.into(), warnings: Vec::new(),
+    };
+    info.assumption.push_str(" The cursor follows the latest recorded pick; historical holes remain empty. Simulation ends at configured draft capacity even when editing is unlocked. No ADP or survival probability is inferred.");
+    let mut baselines = BTreeMap::new();
+    let Some(current) = current else {
+        info.warnings
+            .push("No remaining scheduled draft slot.".into());
+        return VonaPrepared {
+            context: info,
+            baselines,
+        };
+    };
+    let on_clock =
+        crate::engine::draft_turn(state, current).is_some_and(|turn| turn.team_id == context.team);
+    if !on_clock {
+        info.warnings.push("Selected team is off the clock: simulate from the current draft slot through its upcoming turn, including the current opponent pick.".into());
+    }
+    for pick in current..=end {
+        if occupied.contains(&pick) || (on_clock && pick == current) {
+            continue;
+        }
+        let Some(turn) = crate::engine::draft_turn(state, pick) else {
+            break;
+        };
+        if turn.team_id == context.team {
+            info.next_pick = Some(pick);
+            break;
+        }
+        info.intervening_picks.push(SimulatedTurn {
+            pick,
+            team_id: turn.team_id,
+        });
+    }
+    if info.next_pick.is_none() {
+        info.warnings
+            .push("No subsequent scheduled turn for this team; VONA is unavailable.".into());
+        return VonaPrepared {
+            context: info,
+            baselines,
+        };
+    }
+    let positions: BTreeSet<_> = state
+        .config
+        .starters
+        .iter()
+        .flat_map(|slot| slot.positions.iter().map(|p| p.to_uppercase()))
+        .collect();
+    let scenarios: Vec<_> = if model == VonaModel::SamePositionRun {
+        positions.iter().map(|p| Some(p.as_str())).collect()
+    } else {
+        vec![None]
+    };
+    for position_run in scenarios {
+        let mut rosters: BTreeMap<_, _> = state
+            .config
+            .teams
+            .iter()
+            .map(|team| (team.id.clone(), roster_ids(state, &team.id)))
+            .collect();
+        let mut taken: BTreeSet<_> = state
+            .rosters
+            .iter()
+            .map(|row| row.player_id.clone())
+            .chain(state.draft.iter().map(|row| row.player_id.clone()))
+            .collect();
+        for turn in &info.intervening_picks {
+            let roster = rosters.entry(turn.team_id.clone()).or_default();
+            if roster.len() >= capacity {
+                continue;
+            }
+            let prepared_roster = if model == VonaModel::RosterMarginal {
+                PreparedRoster::from_roster(state, roster.clone(), &context.prepared, false).ok()
+            } else {
+                None
+            };
+            let mut best: Option<(String, bool, f64, f64)> = None;
+            for (id, points) in &context.prepared.totals {
+                if taken.contains(id) {
+                    continue;
+                }
+                let player = &state.players[id];
+                if !positions.contains(&player.position.to_uppercase()) {
+                    continue;
+                }
+                roster.push(id.clone());
+                let legal = legal_roster(state, roster);
+                roster.pop();
+                if !legal {
+                    continue;
+                }
+                let gain = if model == VonaModel::RosterMarginal {
+                    prepared_roster
+                        .as_ref()
+                        .and_then(|prepared| prepared.best_add(state, &context.prepared, id).ok())
+                        .and_then(|(_, gain)| gain)
+                } else {
+                    Some(*points)
+                };
+                let Some(gain) = gain else {
+                    continue;
+                };
+                let preferred = position_run
+                    .is_some_and(|position| player.position.eq_ignore_ascii_case(position));
+                if best
+                    .as_ref()
+                    .is_none_or(|(old, old_preferred, old_gain, old_points)| {
+                        preferred
+                            .cmp(old_preferred)
+                            .then_with(|| gain.total_cmp(old_gain))
+                            .then_with(|| points.total_cmp(old_points))
+                            .then_with(|| old.cmp(id))
+                            .is_gt()
+                    })
+                {
+                    best = Some((id.clone(), preferred, gain, *points));
+                }
+            }
+            if let Some((id, _, _, _)) = best {
+                taken.insert(id.clone());
+                roster.push(id);
+            }
+        }
+        for position in &positions {
+            if position_run.is_some_and(|target| target != position) {
+                continue;
+            }
+            let roster = rosters.get(context.team).cloned().unwrap_or_default();
+            let survivor = context
+                .prepared
+                .totals
+                .iter()
+                .filter(|(id, _)| {
+                    if taken.contains(*id)
+                        || !state.players[*id].position.eq_ignore_ascii_case(position)
+                    {
+                        return false;
+                    }
+                    let mut next = roster.clone();
+                    next.push((*id).clone());
+                    legal_roster(state, &next)
+                })
+                .max_by(|(a, ap), (b, bp)| ap.total_cmp(bp).then_with(|| b.cmp(a)));
+            baselines.insert(position.clone(), PositionalBaseline { position: position.clone(), player_id: survivor.map(|(id,_)| id.clone()), rank: None, points: survivor.map(|(_,points)| *points), basis: "Best legally rosterable same-position survivor in the conditional wait scenario".into() });
+        }
+    }
+    if baselines.values().any(|baseline| baseline.points.is_none()) {
+        info.warnings.push("Some positions have no projected legal survivor; their VONA is unknown, not a zero-point replacement.".into());
+    }
+    VonaPrepared {
+        context: info,
+        baselines,
+    }
+}
+
 /// Implement and register a strategy to expose it in every draft-board client.
 pub trait Strategy: Send + Sync {
     fn definition(&self) -> StrategyDefinition;
@@ -548,6 +708,7 @@ impl Default for StrategyRegistry {
             Baseline::Recent,
             Baseline::Vor,
             Baseline::RosterGain,
+            Baseline::Vona,
         ] {
             registry
                 .register(Box::new(kind))
@@ -595,6 +756,7 @@ enum Baseline {
     Recent,
     Vor,
     RosterGain,
+    Vona,
 }
 
 impl Strategy for Baseline {
@@ -602,11 +764,12 @@ impl Strategy for Baseline {
         let (id, label, unit) = match self {
             Self::Projected => ("projected", "Projected points", "points"),
             Self::Recent => ("recent", "Recent performance", "points per game"),
-            Self::Vor => (
-                "vor",
-                "Value over available replacement",
-                "points above replacement",
+            Self::Vona => (
+                "vona",
+                "Value over next available",
+                "points above next available",
             ),
+            Self::Vor => ("vor", "Value over replacement", "points above replacement"),
             Self::RosterGain => (
                 "roster_marginal",
                 "Roster-aware value",
@@ -630,9 +793,17 @@ impl Strategy for Baseline {
             Self::Recent => (context.prepared.recent_mean(player), "Mean of the last three observed games before the selected week; no future outcomes.".into()),
             Self::Vor => {
                 let position = &require_player(state, player)?.position;
-                let replacement = context.prepared.replacements.get(&position.to_uppercase()).and_then(|players| players.iter().find(|(id,_)| id != player)).map(|(_,points)| *points);
+                let replacement = context.prepared.baselines.get(&position.to_uppercase()).and_then(|baseline| baseline.points);
                 (context.prepared.projected_total(player).zip(replacement).map(|(points,replacement)| points-replacement),
-                    "Difference from the best currently unowned same-position alternative; replacement acquisition is assumed feasible. Use roster-aware value for flex allocation.".into())
+                    "Difference from one shared positional baseline for all players; the configured league-wide starter or waiver-depth allocation includes flex. Baseline identity and rank are included with the board.".into())
+            }
+            Self::Vona => {
+                if state.draft.iter().any(|pick| pick.player_id == player) {
+                    return Ok(StrategyScore { strategy: "vona".into(), value: None, explanation: "Player already appears in draft history and cannot be selected again without a history repair.".into() });
+                }
+                let vona = context.vona.get_or_init(|| prepare_vona(context));
+                let baseline = vona.baselines.get(&require_player(state, player)?.position.to_uppercase());
+                (context.prepared.projected_total(player).zip(baseline.and_then(|b| b.points)).map(|(p,b)| p-b), "Difference from the best same-position survivor under the board’s explicit waiting scenario; a surviving leader scores zero.".into())
             }
             Self::RosterGain => {
                 let roster = roster_ids(state, context.team);
@@ -750,6 +921,10 @@ pub struct TeamAnalysis {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftRow {
+    pub vona_baseline_player_id: Option<String>,
+    pub vona_baseline_points: Option<f64>,
+    pub reference_vona_baseline_player_id: Option<String>,
+    pub reference_vona_baseline_points: Option<f64>,
     pub projected_estimated_stats: Vec<String>,
     pub reference_projected_estimated_stats: Vec<String>,
     pub player: Player,
@@ -798,6 +973,9 @@ pub struct ProjectionSource {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftBoard {
+    pub vor_baselines: Vec<PositionalBaseline>,
+    pub reference_vor_baselines: Vec<PositionalBaseline>,
+    pub vona: VonaContext,
     pub estimated_stats: Vec<String>,
     pub reference_estimated_stats: Vec<String>,
     pub team_id: String,
@@ -877,35 +1055,19 @@ fn strategy_models(
                 "Change in feasible starting-lineup points per game using the last three observed games. A season view measures one representative week.".to_owned()
             }
             "vor" => {
-                let mut replacements: BTreeMap<_, Vec<(String, f64)>> = BTreeMap::new();
-                for ((player, week), points) in &prepared.projections {
-                    if state.rosters.iter().any(|entry| &entry.player_id == player) {
-                        continue;
-                    }
-                    let position = require_player(state, player)?.position.to_uppercase();
-                    replacements
-                        .entry((position, *week))
-                        .or_default()
-                        .push((player.clone(), *points));
-                }
-                for players in replacements.values_mut() {
-                    players.sort_by(|left, right| right.1.total_cmp(&left.1));
-                    players.truncate(2);
-                }
+                let period = query.week;
+                prepared.weeks = period.into_iter().collect();
+                prepared.season_total_context = period.is_none();
                 prepared.projections = prepared
-                    .projections
+                    .totals
                     .iter()
-                    .filter_map(|((player, week), points)| {
+                    .filter_map(|(player, points)| {
                         let position = state.players.get(player)?.position.to_uppercase();
-                        let replacement = replacements
-                            .get(&(position, *week))?
-                            .iter()
-                            .find(|(id, _)| id != player)?
-                            .1;
-                        Some(((player.clone(), *week), points - replacement))
+                        let replacement = prepared.baselines.get(&position)?.points?;
+                        Some(((player.clone(), period), points - replacement))
                     })
                     .collect();
-                "Change in feasible starting-lineup value above the current free-agent replacement baseline, held fixed across the comparison; bench VOR is excluded.".to_owned()
+                "Change in feasible starter value above the configured shared positional baseline, held fixed across the comparison; bench VOR is excluded.".to_owned()
             }
             _ => {
                 let week = query.week;
@@ -1698,7 +1860,13 @@ pub fn draft_board_with_registry(
                 }
             })
             .collect::<Result<_>>()?;
+        let vona = context.vona.get_or_init(|| prepare_vona(&context));
+        let next = vona.baselines.get(&player.position.to_uppercase());
         rows.push(DraftRow {
+            vona_baseline_player_id: next.and_then(|baseline| baseline.player_id.clone()),
+            vona_baseline_points: next.and_then(|baseline| baseline.points),
+            reference_vona_baseline_player_id: None,
+            reference_vona_baseline_points: None,
             projected_estimated_stats: context
                 .prepared
                 .player_estimates
@@ -1753,6 +1921,13 @@ pub fn draft_board_with_registry(
         meta.warnings.push(format!("{missing} players have no usable numeric projection; unknown production is not a zero-point forecast."));
     }
     Ok(DraftBoard {
+        vor_baselines: context.prepared.baselines.values().cloned().collect(),
+        reference_vor_baselines: Vec::new(),
+        vona: context
+            .vona
+            .get_or_init(|| prepare_vona(&context))
+            .context
+            .clone(),
         estimated_stats: context.prepared.estimates.iter().cloned().collect(),
         reference_estimated_stats: Vec::new(),
         team_id: team.into(),
@@ -1785,7 +1960,13 @@ pub fn draft_board_comparison(
     let context = StrategyContext::new(&reference, team, query)?;
     let last_season = last_season_totals(&reference, query);
     board.reference_estimated_stats = context.prepared.estimates.iter().cloned().collect();
+    board.reference_vor_baselines = context.prepared.baselines.values().cloned().collect();
+    let vona = context.vona.get_or_init(|| prepare_vona(&context));
     for row in &mut board.players {
+        let next = vona.baselines.get(&row.player.position.to_uppercase());
+        row.reference_vona_baseline_player_id =
+            next.and_then(|baseline| baseline.player_id.clone());
+        row.reference_vona_baseline_points = next.and_then(|baseline| baseline.points);
         row.reference_projected_estimated_stats = context
             .prepared
             .player_estimates

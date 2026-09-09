@@ -49,7 +49,25 @@ export interface TeamAnalysis {
   signals: string[];
   meta: AnalysisMeta;
 }
+export interface VorBaseline {
+  position: string;
+  player_id: string | null;
+  rank: number | null;
+  points: number | null;
+  basis: string;
+}
+export interface VonaContext {
+  model: 'roster_marginal' | 'projected' | 'same_position_run';
+  current_pick: number | null;
+  next_pick: number | null;
+  intervening_picks: { pick: number; team_id: string }[];
+  assumption: string;
+  warnings: string[];
+}
 export interface DraftBoard {
+  vor_baselines: VorBaseline[];
+  reference_vor_baselines: VorBaseline[];
+  vona: VonaContext;
   estimated_stats: string[];
   reference_estimated_stats: string[];
   team_id: string;
@@ -73,6 +91,10 @@ export interface DraftBoard {
   visible_projection_sources: string[];
   players: {
     player: Player;
+    vona_baseline_player_id: string | null;
+    vona_baseline_points: number | null;
+    reference_vona_baseline_player_id: string | null;
+    reference_vona_baseline_points: number | null;
     owner: string | null;
     pick: number | null;
     projected_points: number | null;

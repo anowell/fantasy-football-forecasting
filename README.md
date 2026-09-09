@@ -28,14 +28,23 @@ Draft table cells show plain numbers. FFToday, for example, does not publish
 fumbles lost. ESPN's endpoint is undocumented; this integration does not use the
 preseason Clay PDF.
 In the Draft room, select projection sources in Columns. Projected averages
-those sources; lineup gain and VOR use the same selection. Selecting none leaves
+those sources; lineup gain, VOR and VONA use the same selection. Selecting none leaves
 forecast values unavailable. Missing provider values are excluded from the
 average, not replaced with zero.
+Columns also configures VOR's shared positional baseline: the last starter in a
+feasible league-wide lineup (including flex), estimated waiver depth including
+bench allocation, or custom positional ranks. VONA compares each player with the
+best same-position survivor at your next turn under a selectable opponent policy:
+roster needs, highest projected points, or a same-position run stress scenario.
+The scenario accounts for snake order and assumes waiting instead of picking now;
+it is not an ADP-based probability. Earlier empty history slots are not replayed.
+Metric checkboxes are independent; value tooltips identify replacement players
+and the VONA scenario details show intervening picks.
 All raw stats, including last season's actual points, use your saved league
 scoring. Settings offers PPR, Half PPR, and Non-PPR presets with advanced custom
 weights; the API schema exposes the same preset values. When your rules differ
 from the app's PPR preset, the draft table shows a dimmed PPR reference below
-league points for forecasts, lineup gain, VOR, and prior-season actuals. Both
+league points for forecasts, lineup gain, VOR, VONA and prior-season actuals. Both
 rulesets are calculated directly from eligible evidence; no historical ratio is
 applied. This reference is not a claim about a provider’s published scoring totals.
 Agents can request `reference_scoring=ppr` on the board API or use

@@ -6,6 +6,7 @@ pub mod replay;
 pub mod scoring;
 pub mod sources;
 pub mod store;
+mod vbd;
 
 pub use model::*;
 pub use scoring::{Scoring, StatLine};

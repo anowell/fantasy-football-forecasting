@@ -242,7 +242,7 @@ fn selected_source_set_averages_available_values_and_keeps_reference_strategies_
             .unwrap()
             .value
     };
-    assert_eq!(value(&wr2.scores, "vor"), Some(-2.));
+    assert_eq!(value(&wr2.scores, "vor"), Some(0.));
     assert_eq!(value(&wr2.reference_scores, "vor"), Some(3.));
     assert_eq!(value(&wr2.scores, "roster_marginal"), Some(5.));
     assert_eq!(value(&wr2.reference_scores, "roster_marginal"), Some(10.));
@@ -331,7 +331,7 @@ fn selected_source_set_averages_available_values_and_keeps_reference_strategies_
     assert_eq!(wr2.projected_points, Some(5.));
     assert_eq!(wr2.reference_projected_points, Some(10.));
     assert_eq!(wr2.projected_covered_weeks, None);
-    assert_eq!(value(&wr2.scores, "vor"), Some(-2.));
+    assert_eq!(value(&wr2.scores, "vor"), Some(0.));
     assert_eq!(value(&wr2.reference_scores, "vor"), Some(3.));
 }
 
@@ -650,7 +650,7 @@ fn selected_source_controls_projected_vor_and_lineups_but_not_actuals_or_columns
             .find(|score| score.strategy == "vor")
             .unwrap()
             .value,
-        Some(-95.)
+        Some(0.)
     );
     assert_eq!(
         optimize_lineup(&state, &roster, &query(), 2)
@@ -830,8 +830,8 @@ fn scoring_reference_rebuilds_replacement_and_lineup_values_without_reordering()
             .unwrap()
             .value
     };
-    assert_eq!(score(&wr.scores, "vor"), Some(4.));
-    assert_eq!(score(&wr.reference_scores, "vor"), Some(-5.));
+    assert_eq!(score(&wr.scores, "vor"), Some(5.));
+    assert_eq!(score(&wr.reference_scores, "vor"), Some(0.));
     assert_eq!(score(&wr.scores, "roster_marginal"), Some(6.));
     assert_eq!(score(&wr.reference_scores, "roster_marginal"), Some(0.));
     let reference = board.reference_scoring.unwrap();

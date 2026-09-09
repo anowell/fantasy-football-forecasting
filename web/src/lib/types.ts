@@ -24,6 +24,9 @@ export interface LeagueConfig {
   bench_slots: number;
   scoring: Record<string, number>;
   strategies: string[];
+  vor_baseline: 'last_starter' | 'waiver';
+  vor_depth_overrides: Record<string, number>;
+  vona_model: 'roster_marginal' | 'projected' | 'same_position_run';
   projection_columns: string[] | null;
   analysis_columns: string[] | null;
   draft_order: string[];

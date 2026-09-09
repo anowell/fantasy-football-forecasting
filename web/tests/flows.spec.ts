@@ -112,9 +112,9 @@ for (const width of [1280, 390]) {
     ).toBe(true);
     await expect(page.getByRole('button', { name: 'VOR', exact: true })).toHaveAttribute(
       'title',
-      /best currently unowned alternative/,
+      /configured same-position baseline/,
     );
-    await page.locator('.draft-columns summary').click();
+    await page.locator('.draft-columns > summary').click();
     await expect(page.getByText(/Value over replacement:.*points above/)).toBeVisible();
     await expect(
       page.getByText(/With an empty starting slot, this can match Projected/),

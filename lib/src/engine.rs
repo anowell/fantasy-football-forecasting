@@ -151,6 +151,17 @@ pub fn validate_config(config: &LeagueConfig) -> Result<()> {
     if config.bench_slots > 100 || config.teams.len() > 64 {
         return Err(invalid("League exceeds supported roster/team limits"));
     }
+    for (position, rank) in &config.vor_depth_overrides {
+        if position.is_empty()
+            || position != &position.to_uppercase()
+            || *rank == 0
+            || *rank > 10000
+        {
+            return Err(invalid(
+                "VOR depth overrides require uppercase positions and ranks from 1 to 10000",
+            ));
+        }
+    }
     let mut ids = BTreeSet::new();
     for team in &config.teams {
         if team.id.is_empty()

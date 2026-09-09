@@ -960,3 +960,36 @@ pre {
   font-weight: 400;
   line-height: 12px;
 }
+
+.draft-value-controls select {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.draft-value-controls details {
+  margin: 12px 0;
+}
+.draft-value-controls summary {
+  margin-bottom: 8px;
+}
+.replacement-rank-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.draft-columns .replacement-rank-grid label {
+  display: block;
+}
+.draft-columns .replacement-rank-grid input {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+.replacement-baselines {
+  padding-left: 16px;
+  line-height: 1.6;
+  font-size: 11px;
+}
+.draft-value-controls .vona-turn-context {
+  margin-top: 10px;
+  color: var(--text);
+}

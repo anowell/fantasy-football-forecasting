@@ -1,13 +1,17 @@
 <script lang="ts">
+  import DraftValueControls from './DraftValueControls.svelte';
+  import type { DraftBoard } from './analysis';
   import { league } from './league';
   import { projectionSourceLabel, strategyDescription, strategyLabel } from './strategyDisplay';
   import type { LeagueState, Strategy } from './types';
   let {
     snapshot,
+    board,
     sources,
     strategies,
   }: {
     snapshot: LeagueState;
+    board: DraftBoard | null;
     sources: { source: string; latest_known_at: number; players: number; scoring_basis: string }[];
     strategies: Strategy[];
   } = $props();
@@ -46,8 +50,8 @@
     <fieldset>
       <legend>Projection sources</legend>
       <p>
-        Selected sources appear as columns and are averaged for Projected, VOR and Lineup gain.
-        Select none to leave those forecasts unavailable.
+        Selected sources appear as columns and are averaged for Projected, VOR, VONA and Lineup
+        gain. Select none to leave those forecasts unavailable.
       </p>
       {#each sources as source}
         <label
@@ -87,6 +91,7 @@
         </div>
       {/each}
     </fieldset>
+    <DraftValueControls {snapshot} {board} />
     <p>
       Analysis checkboxes only show or hide metrics. Coverage and omitted scoring inputs remain in
       value tooltips and Strategy evidence.

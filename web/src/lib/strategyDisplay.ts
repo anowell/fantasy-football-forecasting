@@ -14,12 +14,14 @@ export function projectionSourceLabel(source: string): string {
 const labels: Record<string, string> = {
   projected: 'Projected',
   vor: 'VOR',
+  vona: 'VONA',
   roster_marginal: 'Lineup gain',
 };
 const descriptions: Record<string, string> = {
   projected:
     'Average forecast points from the selected projection sources, using league scoring. Season views prefer each source’s season total; otherwise they sum its supplied weeks. Only selected sources with available forecasts contribute; no selected sources means no forecast.',
-  vor: 'Value over replacement: the selected-source average projected points above the best currently unowned alternative at the same position, excluding this player. Assumes that alternative can be acquired; use Lineup gain for flex positions and roster fit.',
+  vor: 'Value over replacement: projected points above the configured same-position baseline. Choose league starter scarcity, waiver depth, or a custom positional rank below. Baseline players and ranks appear in value tooltips.',
+  vona: 'Value over next available: projected points above the same-position alternative remaining at your next turn under the selected opponent assumption. This is a draft scenario, not a probability or prediction of opponent behavior.',
   roster_marginal:
     'Gain in the best feasible starting lineup using selected projections and league scoring, including a required drop. Weekly-only forecasts optimize each week separately. Bench points do not count. With an empty starting slot, this can match Projected.',
 };

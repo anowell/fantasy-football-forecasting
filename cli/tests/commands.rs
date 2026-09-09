@@ -5,7 +5,7 @@ fn draft_reference_flag_keeps_primary_points_and_marks_the_reference_rules() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("league.json");
     fff::store::Store::new(&path)
-        .initialize(fff::demo::sized_database(4, 6))
+        .initialize(fff::demo::sized_database(4, 24))
         .unwrap();
     let reference = success(cli(
         &path,
@@ -26,6 +26,18 @@ fn draft_reference_flag_keeps_primary_points_and_marks_the_reference_rules() {
         &["draft", "--team", "brc", "--week", "1"],
     ));
     assert_eq!(reference["reference_scoring"]["id"], "non-ppr");
+    assert!(reference["vor_baselines"].is_array());
+    assert!(reference["reference_vor_baselines"].is_array());
+    assert_eq!(reference["vona"]["model"], "roster_marginal");
+    assert!(reference["vona"]["assumption"]
+        .as_str()
+        .unwrap()
+        .contains("No ADP"));
+    assert!(fff_cli::schema()["value_based_drafting"]["vor_baseline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|value| value == "waiver"));
     for (row, original) in reference["players"]
         .as_array()
         .unwrap()
@@ -60,6 +72,49 @@ fn draft_reference_flag_keeps_primary_points_and_marks_the_reference_rules() {
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.contains("Reference: Non-PPR"));
     assert!(text.contains("Reference · projected"));
+    assert!(text
+        .lines()
+        .any(|line| line.starts_with("PLAYER") && line.contains("VOR      VONA")));
+    let numeric = |row: &serde_json::Value, field: &str, id: &str| {
+        row[field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|score| score["strategy"] == id)
+            .unwrap()["value"]
+            .as_f64()
+    };
+    let row = reference["players"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            numeric(row, "scores", "vona").is_some()
+                && numeric(row, "reference_scores", "vona").is_some()
+        })
+        .expect("fixture provides a numeric VONA comparison");
+    let name = row["player"]["name"].as_str().unwrap();
+    let line = text.lines().find(|line| line.starts_with(name)).unwrap();
+    let value = |id| {
+        numeric(row, "scores", id)
+            .map(|value| format!("{value:.2}"))
+            .unwrap_or_else(|| "—".into())
+    };
+    assert!(line.contains(&format!(
+        " {:>9} {:>9} {:>10}",
+        value("vor"),
+        value("vona"),
+        value("roster_marginal")
+    )));
+    let reference_line = text
+        .lines()
+        .skip_while(|line| !line.starts_with(name))
+        .nth(1)
+        .unwrap();
+    assert!(reference_line.contains(&format!(
+        " · VONA {:.2} ·",
+        numeric(row, "reference_scores", "vona").unwrap()
+    )));
 }
 
 #[test]

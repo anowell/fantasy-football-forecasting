@@ -16,10 +16,28 @@ pub struct Slot {
     pub positions: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VorBaseline {
+    LastStarter,
+    Waiver,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VonaModel {
+    RosterMarginal,
+    Projected,
+    SamePositionRun,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 #[serde(deny_unknown_fields)]
 pub struct LeagueConfig {
+    pub vor_baseline: VorBaseline,
+    pub vor_depth_overrides: BTreeMap<String, usize>,
+    pub vona_model: VonaModel,
     pub name: String,
     pub season: u16,
     pub teams: Vec<Team>,
@@ -41,6 +59,9 @@ pub struct LeagueConfig {
 impl Default for LeagueConfig {
     fn default() -> Self {
         Self {
+            vor_baseline: VorBaseline::LastStarter,
+            vor_depth_overrides: BTreeMap::new(),
+            vona_model: VonaModel::RosterMarginal,
             name: "My league".into(),
             season: 2026,
             teams: vec![],
