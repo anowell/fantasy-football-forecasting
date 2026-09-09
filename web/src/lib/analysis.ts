@@ -1,5 +1,6 @@
 import type { Player, Strategy, Transfer } from './types';
 export interface AnalysisMeta {
+  lineup_basis: 'season_total_proxy' | 'weekly_lineups';
   projection_source: string | null;
   scoring_fingerprint: string;
   as_of: number;
@@ -41,6 +42,7 @@ export interface TeamAnalysis {
     complete: boolean;
   }[];
   projected_starting_points: number;
+  season_total_starting_points: number | null;
   projected_roster_points: number | null;
   actual_roster_points: number | null;
   position_points: Record<string, number>;
@@ -48,6 +50,8 @@ export interface TeamAnalysis {
   meta: AnalysisMeta;
 }
 export interface DraftBoard {
+  estimated_stats: string[];
+  reference_estimated_stats: string[];
   team_id: string;
   strategies: Strategy[];
   projection_source: string | null;
@@ -64,6 +68,7 @@ export interface DraftBoard {
     latest_known_at: number;
     players: number;
     scoring_basis: string;
+    horizons: ('season_total' | 'weekly')[];
   }[];
   visible_projection_sources: string[];
   players: {
@@ -74,9 +79,11 @@ export interface DraftBoard {
     recent_points: number | null;
     last_season_points: number | null;
     last_season_covered_weeks: number;
-    projected_covered_weeks: number;
+    projected_covered_weeks: number | null;
+    projected_estimated_stats: string[];
+    reference_projected_estimated_stats: string[];
     reference_projected_points: number | null;
-    reference_projected_covered_weeks: number;
+    reference_projected_covered_weeks: number | null;
     reference_scores: { strategy: string; value: number | null; explanation: string }[];
     last_season_reference_points: number | null;
     last_season_reference_covered_weeks: number;
@@ -84,8 +91,10 @@ export interface DraftBoard {
     source_projections: {
       source: string;
       points: number | null;
-      covered_weeks: number;
-      expected_weeks: number;
+      horizon: 'season_total' | 'weekly';
+      estimated_stats: string[];
+      covered_weeks: number | null;
+      expected_weeks: number | null;
       latest_known_at: number;
     }[];
   }[];

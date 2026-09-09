@@ -11,6 +11,8 @@
       kind: 'projection' | 'actual';
       season: number;
       weeks: number[];
+      season_total_records: number;
+      estimated_stats: string[];
       players: number;
       records: number;
       earliest_known_at: number;
@@ -73,8 +75,9 @@
   <div class="panel-body stack">
     <p>
       {season} season · Saved scoring: <strong>{scoringLabel(scoring)}</strong>. Imported raw stat
-      projections are rescored using these saved league rules. Full-season draft columns sum the
-      supplied weekly forecasts; missing weeks stay missing. Coverage may omit bye weeks.
+      projections are rescored using these saved league rules. Draft columns use season totals where
+      supplied; other sources sum available weekly forecasts. Missing weeks stay missing. Coverage
+      may omit bye weeks.
     </p>
     {#if error}
       <p class="amber" role="alert">Could not load source status. {error}</p>
@@ -99,11 +102,24 @@
               <span class="muted">{source.season}</span>
             </div>
             <p>
-              {weeksLabel(source.weeks)} · {source.players.toLocaleString()} players · {source.records.toLocaleString()}
+              {source.season_total_records
+                ? `Season totals${source.weeks.length ? ` + ${weeksLabel(source.weeks)}` : ''}`
+                : weeksLabel(source.weeks)} · {source.players.toLocaleString()} players · {source.records.toLocaleString()}
               records
             </p>
             <small>Latest data available/imported {timestamp(source.latest_known_at)}</small>
             {#if source.scoring_basis}<p>{source.scoring_basis}.</p>{/if}
+            {#if source.estimated_stats?.length}
+              <details>
+                <summary class="amber">≈ Partial scoring coverage</summary>
+                <p>
+                  Missing inputs vary by player and forecast. Hover a draft value for its omissions.
+                  Across this source, affected categories include {source.estimated_stats
+                    .map((stat) => stat.replaceAll('_', ' '))
+                    .join(', ')}.
+                </p>
+              </details>
+            {/if}
             <details>
               <summary>Data timestamps</summary>
               <p>
@@ -121,15 +137,20 @@
     {:else if !loading && !error}
       <p>
         No data sources loaded for {season}. <a href="#import-data">Import a JSON file below</a> or use
-        the ESPN refresh command.
+        the projection import commands.
       </p>
     {/if}
     <details class="source-refresh-help">
-      <summary>Refresh ESPN projections from the terminal</summary>
+      <summary>Import or refresh projections from the terminal</summary>
       <p>
-        From the project directory, run <code>just import-espn {season}</code> to fetch and import the
-        available weekly forecasts into the default store. Then refresh this status.
+        From the project directory, run a command below to fetch and import forecasts into the
+        default store. Then refresh this status.
       </p>
+      <ul>
+        <li>ESPN: <code>just import-espn {season}</code></li>
+        <li>Sleeper / RotoWire: <code>just import-sleeper {season}</code></li>
+        <li>FFToday: <code>just import-fftoday {season}</code></li>
+      </ul>
       <p>
         This status button only checks imported data. For another store, append its path to the
         command, for example: <code>just import-espn {season} data/real.json</code>.

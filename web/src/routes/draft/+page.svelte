@@ -76,6 +76,23 @@
     const row = rowsById.get(player);
     return row?.reference_scores?.find((score) => score.strategy === strategy)?.value ?? null;
   }
+  function estimatedStats(player: string, strategy: string, isReference = false) {
+    const row = rowsById.get(player);
+    return (
+      (strategy === 'projected'
+        ? isReference
+          ? row?.reference_projected_estimated_stats
+          : row?.projected_estimated_stats
+        : isReference
+          ? board?.reference_estimated_stats
+          : board?.estimated_stats) ?? []
+    );
+  }
+  function estimateTitle(stats: string[] | undefined) {
+    return stats?.length
+      ? ` Partial estimate: omitted contributions for ${stats.map((stat) => stat.replaceAll('_', ' ')).join(', ')}.`
+      : '';
+  }
   function referenceTitle(player: string, strategy?: string) {
     const explanation = strategy
       ? rowsById.get(player)?.reference_scores?.find((score) => score.strategy === strategy)
@@ -87,7 +104,7 @@
       : strategy === 'projected'
         ? row?.reference_projected_covered_weeks
         : undefined;
-    return `${reference?.label} reference. ${reference?.basis}. ${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable evidence.`}`;
+    return `${reference?.label} reference. ${reference?.basis}. ${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable evidence.`}${strategy ? estimateTitle(estimatedStats(player, strategy, true)) : ''}`;
   }
   function lastSeasonTitle(player: string) {
     if (!matchingCalculation) return `${lastSeason}: updating for current league rules`;
@@ -130,7 +147,7 @@
     if (!matchingCalculation) return `${source}: updating for current league revision`;
     const value = sourceValue(player, source);
     if (!value || value.points === null) return `${source}: no eligible projection`;
-    return `${source}: ${scoring} league points; ${projectionSources.find((entry) => entry.source === source)?.scoring_basis ?? 'league-scored evidence'}; ${value.covered_weeks}/${value.expected_weeks} weeks; known ${new Date(value.latest_known_at * 1000).toISOString()}${value.covered_weeks < value.expected_weeks ? '; partial total' : ''}`;
+    return `${source}: ${scoring} league points; ${projectionSources.find((entry) => entry.source === source)?.scoring_basis ?? 'league-scored evidence'}; ${value.horizon === 'season_total' ? 'Full-season forecast' : `${value.covered_weeks}/${value.expected_weeks} weeks`}; known ${new Date(value.latest_known_at * 1000).toISOString()}${value.covered_weeks != null && value.expected_weeks != null && value.covered_weeks < value.expected_weeks ? '; partial total' : ''}${estimateTitle(value.estimated_stats)}`;
   }
   $effect(() => {
     if (!board) return;
@@ -153,7 +170,7 @@
       ?.find((score) => score.strategy === strategy)?.explanation;
     const weeks =
       strategy === 'projected' ? rowsById.get(player)?.projected_covered_weeks : undefined;
-    return `${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable forecasts.`}`;
+    return `${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable forecasts.`}${estimateTitle(estimatedStats(player, strategy))}`;
   }
   function value(player: string, strategy: string) {
     return matchingCalculation
@@ -373,6 +390,18 @@
           ></small
         >
       </div>
+      {#if board?.meta.lineup_basis === 'season_total_proxy'}
+        <p class="panel-body muted" style="padding:0 16px 12px;font-size:12px">
+          Season forecasts: Lineup gain compares one feasible starting lineup using season totals.
+          It does not model weekly substitutions.
+        </p>
+      {/if}
+      {#if board?.estimated_stats?.length}
+        <p class="panel-body muted" style="padding:0 16px 12px;font-size:12px">
+          ≈ Partial estimate: the source omits some scoring inputs. Hover a value for the omitted
+          categories; Lineup gain and VOR inherit uncertainty from the forecasts they compare.
+        </p>
+      {/if}
       <DraftColumns
         {snapshot}
         sources={projectionSources}
@@ -381,7 +410,7 @@
       <div class="draft-table-guide">
         <small
           >Analysis source: {selectedSource ?? 'Equal-weight blend of available sources'} · {scoring}
-          league points. Main values use exact league scoring.{' '}{#if reference}
+          league points. Main values apply league rules to available stats.{' '}{#if reference}
             Small {reference.label} figures use reference scoring rules; they are not necessarily provider-published
             totals.{/if} Metric definitions are in Columns.</small
         >
@@ -473,19 +502,29 @@
                       {reference.label}</small
                     >{/if}</td
                 >{#each columns as column}<td class="num" title={metricTitle(player.id, column.id)}
-                    ><span class="metric-primary">{number(value(player.id, column.id))}</span
+                    ><span class="metric-primary"
+                      >{value(player.id, column.id) != null &&
+                      estimatedStats(player.id, column.id).length
+                        ? '≈'
+                        : ''}{number(value(player.id, column.id))}</span
                     >{#if reference}<small
                         class="metric-reference"
                         title={referenceTitle(player.id, column.id)}
                         aria-label={`${number(referenceValue(player.id, column.id))} ${reference.label} reference`}
-                        >{number(referenceValue(player.id, column.id))} {reference.label}</small
+                        >{referenceValue(player.id, column.id) != null &&
+                        estimatedStats(player.id, column.id, true).length
+                          ? '≈'
+                          : ''}{number(referenceValue(player.id, column.id))}
+                        {reference.label}</small
                       >{/if}</td
                   >{/each}{#each sourceColumns as column}
                   {@const projection = sourceValue(player.id, column.source)}
                   <td class="num" title={sourceTitle(player.id, column.source)}
-                    >{number(
+                    >{projection?.points != null && projection.estimated_stats?.length
+                      ? '≈'
+                      : ''}{number(
                       projection?.points,
-                    )}{#if projection?.points != null && projection.covered_weeks < projection.expected_weeks}<span
+                    )}{#if projection?.points != null && projection.covered_weeks != null && projection.expected_weeks != null && projection.covered_weeks < projection.expected_weeks}<span
                         class="partial-projection"
                         aria-label="partial total">*</span
                       >{/if}</td

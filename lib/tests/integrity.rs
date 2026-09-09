@@ -381,7 +381,7 @@ fn league_scored_points_bind_original_rules_while_stats_rescore() {
     let points = Evidence {
         player_id: "p1".into(),
         season: 2026,
-        week: 1,
+        week: Some(1),
         kind: EvidenceKind::Projection,
         source: "provider".into(),
         known_at: 3,
@@ -390,6 +390,7 @@ fn league_scored_points_bind_original_rules_while_stats_rescore() {
         stats: None,
         opportunity: None,
         unavailable_stats: vec![],
+        estimated_stats: Vec::new(),
         scoring_fingerprint: None,
     };
     let mut stats = points.clone();

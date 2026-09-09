@@ -17,6 +17,8 @@ test('Settings shows imported source coverage and freshness without filling miss
             kind: 'projection',
             season: 2026,
             weeks: [1, 2, 4],
+            season_total_records: 0,
+            estimated_stats: [],
             players: 700,
             records: 2100,
             earliest_known_at: 1788650000,
@@ -32,8 +34,12 @@ test('Settings shows imported source coverage and freshness without filling miss
   await expect(status.getByText('ESPN weekly projections', { exact: true })).toBeVisible();
   await expect(status.getByText('Weeks 1, 2, 4 · 700 players · 2,100 records')).toBeVisible();
   await expect(status.getByText(/Latest data available\/imported/)).toBeVisible();
-  await status.getByText('Refresh ESPN projections from the terminal', { exact: true }).click();
+  await status
+    .getByText('Import or refresh projections from the terminal', { exact: true })
+    .click();
   await expect(status.locator('code').first()).toHaveText('just import-espn 2026');
+  await expect(status.getByText('just import-sleeper 2026', { exact: true })).toBeVisible();
+  await expect(status.getByText('just import-fftoday 2026', { exact: true })).toBeVisible();
   await expect(status.locator('code').last()).toHaveText('just import-espn 2026 data/real.json');
   await page.setViewportSize({ width: 390, height: 844 });
   await status.scrollIntoViewIfNeeded();
@@ -48,6 +54,94 @@ test('Settings shows imported source coverage and freshness without filling miss
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   await page.screenshot({ path: '/tmp/fff-sources-desktop.png' });
+});
+
+test('season forecasts identify omitted scoring inputs without inventing weekly coverage', async ({
+  page,
+}) => {
+  const initial = fixture();
+  initial.config.projection_source = 'FFToday projections';
+  initial.config.projection_columns = ['FFToday projections'];
+  await mock(page, initial);
+  await page.route('**/api/analysis/board?*', (route) =>
+    route.fulfill({
+      json: {
+        team_id: 'brc',
+        projection_source: 'FFToday projections',
+        last_season: 2025,
+        reference_scoring: null,
+        estimated_stats: ['fumbles_lost'],
+        reference_estimated_stats: [],
+        strategies: [
+          {
+            id: 'projected',
+            label: 'Projected',
+            unit: 'points',
+            version: '1',
+            higher_is_better: true,
+          },
+        ],
+        projection_sources: [
+          {
+            source: 'FFToday projections',
+            horizons: ['season_total'],
+            scoring_basis: 'Raw stats rescored with league rules',
+            players: 1,
+            latest_known_at: 1788652000,
+          },
+        ],
+        players: [
+          {
+            player: players[0],
+            owner: null,
+            pick: null,
+            projected_points: 310,
+            projected_covered_weeks: null,
+            projected_estimated_stats: ['fumbles_lost'],
+            last_season_points: 300,
+            last_season_covered_weeks: 17,
+            source_projections: [
+              {
+                source: 'FFToday projections',
+                points: 310,
+                horizon: 'season_total',
+                covered_weeks: null,
+                expected_weeks: null,
+                estimated_stats: ['fumbles_lost'],
+                latest_known_at: 1788652000,
+              },
+            ],
+            scores: [{ strategy: 'projected', value: 310, explanation: 'Season forecast' }],
+          },
+        ],
+        meta: {
+          revision: 0,
+          season: 2026,
+          week: null,
+          as_of: 1788652800,
+          latest_known_at: 1788652000,
+          evidence_count: 1,
+          warnings: [],
+          lineup_basis: 'season_total_proxy',
+        },
+      },
+    }),
+  );
+  await page.goto('/draft');
+  await expect(page.getByRole('combobox', { name: 'Projection source', exact: true })).toHaveValue(
+    'FFToday projections',
+  );
+  const metric = page.locator('.metric-primary').filter({ hasText: '≈310.0' });
+  await expect(metric).toBeVisible();
+  await expect(metric.locator('..')).toHaveAttribute(
+    'title',
+    /omitted contributions for fumbles lost/,
+  );
+  const source = page.locator('td[title^="FFToday projections:"]').first();
+  await expect(source).toHaveText('≈310.0');
+  await expect(source).toHaveAttribute('title', /Full-season forecast/);
+  await expect(source).not.toHaveAttribute('title', /null\/null|0 weeks/);
+  await expect(page.getByText(/It does not model weekly substitutions/)).toBeVisible();
 });
 
 test('source status recovers from failure and refreshes after an imported revision', async ({

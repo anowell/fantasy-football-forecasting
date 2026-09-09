@@ -438,7 +438,8 @@ fn apply_action(
                     )));
                 }
                 if !(1900..=2200).contains(&item.season)
-                    || !(1..=22).contains(&item.week)
+                    || item.week.is_some_and(|week| !(1..=22).contains(&week))
+                    || item.week.is_none() && matches!(item.kind, EvidenceKind::Actual)
                     || item.source.trim().is_empty()
                     || item.known_at < item.effective_at
                 {
@@ -462,6 +463,7 @@ fn apply_action(
                     return Err(invalid("Evidence values must be finite"));
                 }
                 let item_key = key(&item);
+                validate_estimates(&item)?;
                 if let Some(index) = existing.get(&item_key) {
                     if state.evidence[*index] != item {
                         return Err(invalid("Conflicting evidence at the same source timestamp; use a new known_at for corrections"));
@@ -921,9 +923,11 @@ pub fn validate_database(db: &Database) -> Result<()> {
         }
     }
     for evidence in &state.evidence {
+        validate_estimates(evidence)?;
         if !state.players.contains_key(&evidence.player_id)
             || !(1900..=2200).contains(&evidence.season)
-            || !(1..=22).contains(&evidence.week)
+            || evidence.week.is_some_and(|week| !(1..=22).contains(&week))
+            || evidence.week.is_none() && matches!(evidence.kind, EvidenceKind::Actual)
             || evidence.source.trim().is_empty()
             || evidence.known_at < evidence.effective_at
             || evidence.points.is_some() == evidence.stats.is_some()
@@ -984,4 +988,30 @@ pub fn team_search_aliases(team: &str) -> &'static str {
         "WAS" | "WSH" => "washington commanders football team",
         _ => "",
     }
+}
+
+fn validate_estimates(evidence: &Evidence) -> Result<()> {
+    if evidence.estimated_stats.is_empty() {
+        return Ok(());
+    }
+    if !matches!(evidence.kind, EvidenceKind::Projection) || evidence.stats.is_none() {
+        return Err(invalid("Estimated omissions require raw projection stats"));
+    }
+    let weights = serde_json::to_value(crate::Scoring::default())?;
+    let stats = serde_json::to_value(&evidence.stats)?;
+    let mut seen = BTreeSet::new();
+    for field in &evidence.estimated_stats {
+        if weights.get(field).is_none()
+            || !seen.insert(field)
+            || evidence.unavailable_stats.contains(field)
+            || stats
+                .get(field)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.)
+                != 0.
+        {
+            return Err(invalid("Estimated omissions must be unique known zero-valued stat fields, separate from unavailable stats"));
+        }
+    }
+    Ok(())
 }

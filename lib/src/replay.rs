@@ -92,7 +92,7 @@ pub fn replay_with_registry(
                 scored.config.projection_source = None;
                 scored.evidence.retain(|entry| {
                     !(matches!(entry.kind, EvidenceKind::Projection)
-                        && entry.week == week
+                        && entry.week == Some(week)
                         && entry.season == query.season)
                 });
                 for player in &roster {
@@ -100,7 +100,7 @@ pub fn replay_with_registry(
                         scored.evidence.push(Evidence {
                             player_id: player.clone(),
                             season: query.season,
-                            week,
+                            week: Some(week),
                             kind: EvidenceKind::Projection,
                             source: format!("replay:{}", definition.id),
                             known_at: query.as_of,
@@ -113,6 +113,7 @@ pub fn replay_with_registry(
                             stats: None,
                             opportunity: None,
                             unavailable_stats: Vec::new(),
+                            estimated_stats: Vec::new(),
                             scoring_fingerprint: None,
                         });
                     }

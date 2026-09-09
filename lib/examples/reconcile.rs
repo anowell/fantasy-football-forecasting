@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut max_error = 0_f64;
     let mut explained_differences = vec![];
     for reference in &references {
-        let evidence = by_key[&(reference.player_id.as_str(), reference.week)];
+        let evidence = by_key[&(reference.player_id.as_str(), Some(reference.week))];
         let adjustment =
             -2. * reference.additional_lost_fumbles + 6. * reference.fumble_recovery_tds;
         if adjustment != 0. {

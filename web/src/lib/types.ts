@@ -35,9 +35,12 @@ export interface LeagueConfig {
   rival_team: string | null;
 }
 export interface Evidence {
+  estimated_stats?: string[];
+  unavailable_stats?: string[];
+  scoring_fingerprint?: string;
   player_id: string;
   season: number;
-  week: number;
+  week: number | null;
   kind: 'projection' | 'actual';
   source: string;
   known_at: number;

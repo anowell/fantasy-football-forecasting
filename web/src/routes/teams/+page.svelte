@@ -75,6 +75,9 @@
     <h2>League comparison</h2>
     <span class="muted">{loading ? 'Updating…' : 'Feasible starting lineups'}</span>
   </div>
+  {#if reports.some((r) => r.season_total_starting_points != null)}<p class="panel-body muted">
+      Season starting estimates use one feasible lineup; weekly substitutions are not modeled.
+    </p>{/if}
   <div class="table-scroll">
     <table>
       <thead
@@ -84,7 +87,7 @@
           ><th class="num">Actual roster points</th><th>Attention</th></tr
         ></thead
       ><tbody
-        >{#each reports.toSorted((a, b) => b.projected_starting_points - a.projected_starting_points) as r}<tr
+        >{#each reports.toSorted((a, b) => (b.season_total_starting_points ?? b.projected_starting_points) - (a.season_total_starting_points ?? a.projected_starting_points)) as r}<tr
             ><td
               ><button
                 class="text-button"
@@ -96,11 +99,11 @@
                 >{snapshot.config.teams.find((t) => t.id === r.team_id)?.name ??
                   r.team_id}{r.team_id === snapshot.config.my_team ? ' · MY TEAM' : ''}</button
               ></td
-            ><td class="num lime">{number(r.projected_starting_points)}</td><td class="num"
-              >{number(r.projected_roster_points)}</td
-            ><td class="num">{number(r.actual_roster_points)}</td><td class="amber"
-              >{r.signals[0] ?? '—'}</td
-            ></tr
+            ><td class="num lime"
+              >{number(r.season_total_starting_points ?? r.projected_starting_points)}</td
+            ><td class="num">{number(r.projected_roster_points)}</td><td class="num"
+              >{number(r.actual_roster_points)}</td
+            ><td class="amber">{r.signals[0] ?? '—'}</td></tr
           >{:else}<tr
             ><td colspan="5" class="empty"
               >Configure teams and import projections to compare the league.</td
@@ -122,10 +125,18 @@
 </div>
 {#if report}<div class="metrics">
     <div class="metric">
-      <div class="metric-label">FEASIBLE STARTING POINTS</div>
-      <div class="metric-value">{number(report.projected_starting_points)}</div>
+      <div class="metric-label">
+        {report.season_total_starting_points != null
+          ? 'SEASON STARTING ESTIMATE'
+          : 'FEASIBLE STARTING POINTS'}
+      </div>
+      <div class="metric-value">
+        {number(report.season_total_starting_points ?? report.projected_starting_points)}
+      </div>
       <small
-        >{report.lineups.filter((l) => l.complete).length} / {report.lineups.length} complete lineups</small
+        >{#if report.season_total_starting_points != null}One feasible lineup using season totals{:else}{report.lineups.filter(
+            (l) => l.complete,
+          ).length} / {report.lineups.length} complete lineups{/if}</small
       >
     </div>
     {#each Object.entries(report.position_points) as [position, points]}<div class="metric">

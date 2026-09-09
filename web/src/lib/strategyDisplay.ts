@@ -7,7 +7,7 @@ const labels: Record<string, string> = {
 };
 const descriptions: Record<string, string> = {
   projected:
-    'Forecast points over the selected weeks using the chosen source and league scoring. Equal-weight blend averages available sources within each week.',
+    'Forecast points using the chosen source and league scoring. Season views prefer each source’s season total; otherwise they sum its supplied weeks. Equal-weight blend combines available forecasts.',
   vor: 'Value over replacement: selected-source projected points above the best currently unowned alternative at the same position, excluding this player. Assumes that alternative can be acquired; use Lineup gain for flex positions and roster fit.',
   roster_marginal:
     'Gain in the best feasible starting lineup using the same projection source and league scoring, including a required drop. Bench points do not count. With an empty starting slot, this can match Projected.',

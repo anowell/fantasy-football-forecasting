@@ -304,7 +304,7 @@ fn omitted_view_week_uses_known_evidence_and_search_accepts_no_terms() {
     let evidence = |week, kind, known_at, season| Evidence {
         player_id: "p1".into(),
         season,
-        week,
+        week: Some(week),
         kind,
         source: "test".into(),
         known_at,
@@ -313,6 +313,7 @@ fn omitted_view_week_uses_known_evidence_and_search_accepts_no_terms() {
         stats: None,
         opportunity: None,
         unavailable_stats: vec![],
+        estimated_stats: Vec::new(),
         scoring_fingerprint: None,
     };
     let cases = vec![

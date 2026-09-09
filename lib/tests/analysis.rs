@@ -16,7 +16,7 @@ fn evidence(id: &str, week: u8, points: f64, kind: EvidenceKind, time: i64) -> E
     Evidence {
         player_id: id.into(),
         season: 2026,
-        week,
+        week: Some(week),
         kind,
         source: "synthetic".into(),
         known_at: time,
@@ -25,6 +25,7 @@ fn evidence(id: &str, week: u8, points: f64, kind: EvidenceKind, time: i64) -> E
         stats: None,
         opportunity: None,
         unavailable_stats: Vec::new(),
+        estimated_stats: Vec::new(),
         scoring_fingerprint: None,
     }
 }
@@ -81,6 +82,259 @@ fn fixture() -> LeagueState {
         });
     }
     state
+}
+
+#[test]
+fn explicit_season_totals_win_without_double_counting_or_entering_weekly_queries() {
+    let mut state = fixture();
+    for (id, points) in [
+        ("rb", 100.),
+        ("wr", 200.),
+        ("te", 300.),
+        ("rb2", 150.),
+        ("wr2", 250.),
+    ] {
+        let mut row = evidence(id, 2, points, EvidenceKind::Projection, 1);
+        row.week = None;
+        state.evidence.push(row);
+    }
+    let season = Query {
+        week: None,
+        ..query()
+    };
+    let board = draft_board(&state, "a", &season).unwrap();
+    let wr = board
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap();
+    assert_eq!(wr.projected_points, Some(250.));
+    assert_eq!(wr.projected_covered_weeks, None);
+    assert_eq!(
+        wr.source_projections[0].horizon,
+        ProjectionHorizon::SeasonTotal
+    );
+    assert_eq!(wr.source_projections[0].covered_weeks, None);
+    assert_eq!(wr.source_projections[0].expected_weeks, None);
+    assert_eq!(board.meta.lineup_basis, "season_total_proxy");
+    assert_eq!(
+        player_analysis(&state, "wr2", &season)
+            .unwrap()
+            .projected_points,
+        Some(250.)
+    );
+    assert_eq!(
+        team_analysis(&state, "a", &season)
+            .unwrap()
+            .season_total_starting_points,
+        Some(400.)
+    );
+    let rb = board
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb2")
+        .unwrap();
+    assert_eq!(
+        rb.scores
+            .iter()
+            .find(|score| score.strategy == "roster_marginal")
+            .unwrap()
+            .value,
+        Some(50.)
+    );
+    assert_eq!(
+        draft_board(&state, "a", &query())
+            .unwrap()
+            .players
+            .iter()
+            .find(|row| row.player.id == "wr2")
+            .unwrap()
+            .projected_points,
+        Some(25.)
+    );
+    for (week, points) in [(1, 20.), (2, 30.)] {
+        let mut row = evidence("wr2", week, points, EvidenceKind::Projection, 1);
+        row.source = "weekly source".into();
+        state.evidence.push(row);
+    }
+    let mut late = evidence("wr2", 2, 9999., EvidenceKind::Projection, 11);
+    late.week = None;
+    state.evidence.push(late);
+    let blended = draft_board(&state, "a", &season).unwrap();
+    let wr = blended
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap();
+    assert_eq!(wr.projected_points, Some(150.));
+    assert_eq!(wr.source_projections[1].covered_weeks, Some(2));
+    assert_eq!(
+        draft_board(&state, "a", &query())
+            .unwrap()
+            .players
+            .iter()
+            .find(|row| row.player.id == "wr2")
+            .unwrap()
+            .projected_points,
+        Some(27.5)
+    );
+    let mut missing = evidence("rb2", 2, 999., EvidenceKind::Projection, 5);
+    missing.week = None;
+    missing.unavailable_stats = vec!["rushing_yards".into()];
+    state.evidence.push(missing);
+    assert_eq!(
+        draft_board(&state, "a", &season)
+            .unwrap()
+            .players
+            .iter()
+            .find(|row| row.player.id == "rb2")
+            .unwrap()
+            .projected_points,
+        None
+    );
+    assert_eq!(
+        player_analysis(&state, "rb2", &query())
+            .unwrap()
+            .projected_points,
+        Some(15.)
+    );
+    let mut weekly = evidence("rb2", 1, 7., EvidenceKind::Projection, 1);
+    weekly.source = "weekly-only usable".into();
+    state.evidence.push(weekly);
+    let mixed = draft_board(&state, "a", &season).unwrap();
+    let rb = mixed
+        .players
+        .iter()
+        .find(|row| row.player.id == "rb2")
+        .unwrap();
+    assert_eq!(rb.projected_points, Some(7.));
+    assert_eq!(rb.projected_covered_weeks, Some(1));
+}
+
+#[test]
+fn partial_season_estimates_follow_scoring_and_mark_derived_reference_context() {
+    let mut state = fixture();
+    let mut estimate = evidence("wr2", 2, 0., EvidenceKind::Projection, 1);
+    estimate.week = None;
+    estimate.points = None;
+    estimate.stats = Some(StatLine {
+        receptions: 100.,
+        receiving_yards: 1000.,
+        ..Default::default()
+    });
+    estimate.estimated_stats = vec!["fumbles_lost".into()];
+    state.evidence.push(estimate);
+    let query = Query {
+        week: None,
+        ..query()
+    };
+    let board = draft_board(&state, "a", &query).unwrap();
+    let wr = board
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap();
+    assert_eq!(wr.projected_points, Some(200.));
+    assert_eq!(wr.projected_estimated_stats, ["fumbles_lost"]);
+    assert_eq!(board.estimated_stats, ["fumbles_lost"]);
+    assert_eq!(wr.source_projections[0].estimated_stats, ["fumbles_lost"]);
+    assert!(wr
+        .scores
+        .iter()
+        .find(|score| score.strategy == "roster_marginal")
+        .unwrap()
+        .explanation
+        .contains("Partial estimate"));
+    let waivers = waiver_candidates(&state, "a", &query, 5).unwrap();
+    assert!(waivers.iter().any(|row| row.add == "wr2"
+        && row.explanation.contains("Partial estimate")
+        && row.explanation.contains("Season-total starter proxy")));
+    let mut trade_state = state.clone();
+    trade_state.rosters.push(RosterEntry {
+        player_id: "wr2".into(),
+        team_id: "b".into(),
+        slot: None,
+        acquired_at: 1,
+        source: "fixture".into(),
+        draft_pick: None,
+    });
+    let trade = evaluate_trade(
+        &trade_state,
+        &[
+            Transfer {
+                player: "wr2".into(),
+                from: "b".into(),
+                to: "a".into(),
+            },
+            Transfer {
+                player: "wr".into(),
+                from: "a".into(),
+                to: "b".into(),
+            },
+        ],
+        &query,
+    )
+    .unwrap();
+    assert!(trade
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("Partial estimate")));
+    assert!(trade
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("Season-total starter proxy")));
+    state.config.scoring.fumbles_lost = 0.;
+    let compared =
+        draft_board_comparison(&state, "a", &query, "ppr", &StrategyRegistry::default()).unwrap();
+    let wr = compared
+        .players
+        .iter()
+        .find(|row| row.player.id == "wr2")
+        .unwrap();
+    assert!(wr.projected_estimated_stats.is_empty());
+    assert!(compared.estimated_stats.is_empty());
+    assert_eq!(wr.reference_projected_estimated_stats, ["fumbles_lost"]);
+    assert_eq!(compared.reference_estimated_stats, ["fumbles_lost"]);
+    assert_eq!(wr.reference_projected_points, Some(200.));
+    assert_eq!(wr.reference_projected_covered_weeks, None);
+}
+
+#[test]
+fn import_rejects_season_actuals_and_invalid_omissions_but_accepts_explicit_partial_projection() {
+    let mut db = historical();
+    let mut row = evidence("rb", 2, 0., EvidenceKind::Projection, 5);
+    row.week = None;
+    row.points = None;
+    row.stats = Some(StatLine {
+        rushing_yards: 100.,
+        ..Default::default()
+    });
+    row.estimated_stats = vec!["fumbles_lost".into()];
+    let request = |row: Evidence| CommandRequest {
+        id: "season".into(),
+        expected_revision: None,
+        effective_at: 5,
+        source: "test".into(),
+        reason: None,
+        action: Action::Import {
+            players: vec![],
+            evidence: vec![row],
+        },
+    };
+    let mut invalid = row.clone();
+    invalid.kind = EvidenceKind::Actual;
+    assert!(engine::apply(&mut db, request(invalid), 5).is_err());
+    let mut invalid = row.clone();
+    invalid.estimated_stats = vec!["typo".into()];
+    assert!(engine::apply(&mut db, request(invalid), 5).is_err());
+    let mut invalid = row.clone();
+    invalid.estimated_stats = vec!["rushing_yards".into()];
+    assert!(engine::apply(&mut db, request(invalid), 5).is_err());
+    engine::apply(&mut db, request(row), 5).unwrap();
+    let report = fff::sources::data_sources(&db.state, Some(2026), None, 10);
+    assert_eq!(report.sources[0].season_total_records, 1);
+    assert_eq!(report.sources[0].estimated_stats, ["fumbles_lost"]);
+    assert_eq!(report.sources[0].weeks, [2]);
 }
 
 #[test]
@@ -310,8 +564,8 @@ fn scoring_reference_rebuilds_replacement_and_lineup_values_without_reordering()
         .unwrap();
     assert_eq!(wr.projected_points, Some(20.));
     assert_eq!(wr.reference_projected_points, Some(10.));
-    assert_eq!(wr.projected_covered_weeks, 1);
-    assert_eq!(wr.reference_projected_covered_weeks, 1);
+    assert_eq!(wr.projected_covered_weeks, Some(1));
+    assert_eq!(wr.reference_projected_covered_weeks, Some(1));
     assert_eq!(wr.last_season_points, Some(200.));
     assert_eq!(wr.last_season_reference_points, Some(150.));
     assert_eq!(wr.last_season_reference_covered_weeks, 1);
@@ -359,7 +613,7 @@ fn reference_scoring_preserves_bound_points_and_latest_unavailable_rows() {
     history_bound.season = 2025;
     history_bound.kind = EvidenceKind::Actual;
     let mut history_stats = history_bound.clone();
-    history_stats.week = 18;
+    history_stats.week = Some(18);
     history_stats.points = None;
     history_stats.stats = Some(StatLine {
         receptions: 4.,
@@ -382,8 +636,8 @@ fn reference_scoring_preserves_bound_points_and_latest_unavailable_rows() {
         .unwrap();
     assert_eq!(wr.projected_points, Some(100.));
     assert_eq!(wr.reference_projected_points, None);
-    assert_eq!(wr.projected_covered_weeks, 1);
-    assert_eq!(wr.reference_projected_covered_weeks, 0);
+    assert_eq!(wr.projected_covered_weeks, Some(1));
+    assert_eq!(wr.reference_projected_covered_weeks, Some(0));
     assert_eq!(wr.last_season_covered_weeks, 2);
     assert_eq!(wr.last_season_reference_covered_weeks, 1);
     assert_eq!(wr.last_season_reference_points, Some(4.));
@@ -992,7 +1246,7 @@ fn draft_source_columns_keep_latest_eligible_provider_values_and_do_not_fall_bac
         .find(|row| row.player.id == "rb")
         .unwrap();
     assert_eq!(row.source_projections[0].points, None);
-    assert_eq!(row.source_projections[0].covered_weeks, 0);
+    assert_eq!(row.source_projections[0].covered_weeks, Some(0));
     assert_eq!(row.source_projections[0].latest_known_at, 5);
     assert_eq!(row.source_projections[1].points, Some(20.));
     assert_eq!(row.projected_points, Some(20.));
@@ -1040,8 +1294,8 @@ fn provider_columns_rescore_stats_report_partial_coverage_and_only_hide_presenta
         "Raw stats rescored with league rules"
     );
     assert_eq!(row.source_projections[1].points, Some(4.));
-    assert_eq!(row.source_projections[1].covered_weeks, 1);
-    assert_eq!(row.source_projections[1].expected_weeks, 18);
+    assert_eq!(row.source_projections[1].covered_weeks, Some(1));
+    assert_eq!(row.source_projections[1].expected_weeks, Some(18));
     state.config.projection_columns = Some(vec!["Stat provider".into()]);
     let selected = draft_board(&state, "a", &season).unwrap();
     assert_eq!(selected.visible_projection_sources, ["Stat provider"]);
@@ -1070,5 +1324,5 @@ fn provider_columns_rescore_stats_report_partial_coverage_and_only_hide_presenta
         .find(|row| row.player.id == "rb")
         .unwrap();
     assert_eq!(row.source_projections[1].points, Some(2.));
-    assert_eq!(row.source_projections[1].expected_weeks, 1);
+    assert_eq!(row.source_projections[1].expected_weeks, Some(1));
 }

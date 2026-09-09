@@ -115,9 +115,11 @@ pub struct Evidence {
     pub scoring_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unavailable_stats: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub estimated_stats: Vec<String>,
     pub player_id: String,
     pub season: u16,
-    pub week: u8,
+    pub week: Option<u8>,
     pub kind: EvidenceKind,
     pub source: String,
     pub known_at: i64,

@@ -184,7 +184,7 @@ fn run(args: &Args) -> fff::Result<()> {
                                         && e.known_at <= at
                                         && e.effective_at <= at
                                 })
-                                .map(|e| e.week)
+                                .filter_map(|e| e.week)
                         };
                         eligible(fff::EvidenceKind::Actual)
                             .max()

@@ -4,7 +4,7 @@ fn row(player: &str, week: u8, known_at: i64, effective_at: i64) -> Evidence {
     Evidence {
         player_id: player.into(),
         season: 2026,
-        week,
+        week: Some(week),
         kind: EvidenceKind::Projection,
         source: "Provider".into(),
         known_at,
@@ -13,6 +13,7 @@ fn row(player: &str, week: u8, known_at: i64, effective_at: i64) -> Evidence {
         stats: None,
         opportunity: None,
         unavailable_stats: vec!["passing_yards".into()],
+        estimated_stats: Vec::new(),
         scoring_fingerprint: None,
     }
 }

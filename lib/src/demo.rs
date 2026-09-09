@@ -106,9 +106,10 @@ pub fn sized_database(teams: usize, players: usize) -> Database {
             evidence.push(Evidence {
                 scoring_fingerprint: None,
                 unavailable_stats: vec![],
+                estimated_stats: Vec::new(),
                 player_id: id.clone(),
                 season: 2026,
-                week,
+                week: Some(week),
                 kind: EvidenceKind::Projection,
                 source: "synthetic-projections".into(),
                 known_at: DEMO_TIME - 500,

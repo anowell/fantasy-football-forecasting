@@ -232,7 +232,7 @@ pub fn schema() -> Value {
         ],
         "draft_repairs":"insert_draft_slot shifts occupied picks at/after pick later; remove_draft_slot deletes the occupant and shifts later picks earlier; move_pick moves to a hole or swaps occupants. All require draft unlocked and indices 1–10000. Affected pick teams follow the draft schedule; subsequent roster acquisitions and drops are preserved. remove_pick only clears a slot. correct_pick assigns a player to a slot.",
         "projection_columns":"Configure projection_columns=null for all imported sources, [] for none, or a source-name array. Visibility never changes strategy scoring. Board JSON includes every eligible source and per-player coverage/timestamps; projection_source sorts by one source. Season columns sum available weekly projections, flag incomplete coverage, and never manufacture weekly forecasts from season totals.",
-        "projection_selection":"LeagueConfig.projection_source=null explicitly blends each player's available weekly source projections with equal weights; a source name selects only that exact source for projected strategies, player/team analysis, moves and replay. Actuals and source comparison columns are unaffected. Missing selected-source forecasts stay unavailable; there is no fallback to another source. The board projection_source and analysis meta report the active selection. The board query projection_source sorts a comparison column and does not change the configured selection.",
+        "projection_selection":"LeagueConfig.projection_source=null explicitly blends each player's eligible source projections with equal weights; a source name selects only that exact source for projected strategies, player/team analysis, moves and replay. Actuals and source comparison columns are unaffected. Missing selected-source forecasts stay unavailable; there is no fallback to another source. The board projection_source and analysis meta report the active selection. The board query projection_source sorts a comparison column and does not change the configured selection.",
         "last_season_points":"Board last_season is the previous year. Rows include last_season_points and last_season_covered_weeks from that full season's actuals, independent of the current query week. Latest eligible known/effective/source revision wins per player/week; league scoring applies. Unknown totals remain null; partial totals retain coverage. Use sort=last_season_points or fff draft --sort last_season_points.",
         "reference_scoring":"Optional board query reference_scoring=ppr|half-ppr|non-ppr (CLI --reference-scoring) adds reference_projected_points, reference_scores and last_season_reference_points. Every score is recomputed using the same evidence, selected source, roster and cutoff under the full reference preset, including replacement pools and feasible lineups. Primary ordering stays in league scoring. Equal full scoring rules skip comparison and return reference_scoring=null. Unavailable categories and mismatched scoring-bound points remain unavailable. These are app-calculated references, not provider-published totals or historical ratios.",
         "scoring_presets": scoring_presets,
@@ -242,6 +242,8 @@ pub fn schema() -> Value {
         "import_example":{"players":[{"id":"00-example","name":"Example Player","nfl_team":"SEA","number":32,"position":"RB","status":"active","bye_week":9}],"evidence":[{"player_id":"00-example","season":2026,"week":1,"kind":"projection","source":"your-provider","known_at":1788652800_i64,"effective_at":1788652800_i64,"stats":{"rushing_yards":75.0,"rushing_tds":0.5},"points":null,"opportunity":15.0,"unavailable_stats":[]}]},
         "stat_fields":fff::StatLine::schema(),
         "unavailable_stats":"List StatLine field names the provider cannot supply. Analysis rejects scoring that needs unavailable components; missing data is not zero.",
+        "estimated_stats":"Explicit partial projection estimates may list known zero-valued raw-stat fields in estimated_stats. Their omitted contributions are treated as zero and disclosed when the current scoring weight is nonzero. Actuals and supplied-point rows cannot use this flag. unavailable_stats remains a hard scoring block. Board player projected_estimated_stats lists local omissions; board estimated_stats lists omissions affecting replacement and lineup comparisons. Reference scoring has separate omission arrays.",
+        "projection_horizons":"Evidence.week=null explicitly means a full-season projection; numeric weeks 1–22 remain weekly and actuals require a numeric week. Season queries prefer each player's latest seasonal row per source, otherwise sum that source's available weekly rows; seasonal rows are never added to their weekly rows or divided into fabricated weeks. If selected evidence includes season totals, all candidate lineup gains use one season-total starter proxy, not a weekly simulation. Weekly queries and replay ignore season totals. SourceProjection.horizon identifies season_total or weekly; season coverage counts are null, not zero. SourceSummary.season_total_records counts seasonal rows separately from its numeric weeks array.",
         "source_summary":"fff data sources [--season YEAR] [--week WEEK] [--as-of UNIX]. known_at records evidence availability/import time; effective_at records projection issue/valid-from time or actual observation time. Both must be at or before the cutoff. Player counts are distinct; record counts include revisions. Timestamps do not imply a provider publication date.",
         "bonus_counts":"Bonus fields are explicit counts for actuals and expected counts/probabilities for projections. Never apply yardage thresholds to mean projected yards. Long-TD counts use inclusive league thresholds.",
         "raw_quickstart":{"export":"fff --json data export > league.json","duckdb":"SELECT p.key AS player_id, p.value FROM read_json_auto('league.json', maximum_object_size=268435456) AS db, LATERAL json_each(to_json(db.state.players)) AS p;","keys":{"players":"canonical provider ID","evidence":"player_id + season + week + kind + source + known_at","events":"revision, unique command id"},"time":"All times are Unix UTC seconds. known_at is when evidence was available; projection effective_at is its issue/valid-from time, not future kickoff. Actual effective_at is the observed event time. Exported corrected actuals do not prove historical availability.","points":"points must already use this league's scoring. Prefer stats for rescoring; never import ranking/ECR as points."}
@@ -475,7 +477,20 @@ fn human_analysis(value: &Value) -> bool {
                 scalar(&source["latest_known_at"]),
                 scalar(&source["latest_effective_at"])
             );
-            println!("  {}", scalar(&source["scoring_basis"]));
+            println!(
+                "  {} · {} season-total rows",
+                scalar(&source["scoring_basis"]),
+                scalar(&source["season_total_records"])
+            );
+            if source["estimated_stats"]
+                .as_array()
+                .is_some_and(|fields| !fields.is_empty())
+            {
+                println!(
+                    "  Partial estimate: omitted stat contributions are zero for {}.",
+                    source["estimated_stats"]
+                );
+            }
         }
         println!("Times are Unix UTC seconds. Known means evidence availability/import; effective means projection valid-from or actual observation. Records include revisions and unscoreable rows.");
         return true;
@@ -507,6 +522,7 @@ fn human_analysis(value: &Value) -> bool {
                     scalar(&row["projected_gain"])
                 );
                 show_strategy_gains(&row["strategy_gains"]);
+                println!("  {}", scalar(&row["explanation"]));
             }
             return true;
         }
@@ -557,7 +573,9 @@ fn human_analysis(value: &Value) -> bool {
                 scalar(&value["meta"]["season"]),
                 scalar(&value["meta"]["week"])
             );
-            if value.get("projected_starting_points").is_some() {
+            if value["season_total_starting_points"].is_number() {
+                println!("Season-total starter proxy: {} · one feasible lineup; weekly performance is not simulated.", scalar(&value["season_total_starting_points"]));
+            } else if value.get("projected_starting_points").is_some() {
                 println!(
                     "Projected starting points: {}",
                     scalar(&value["projected_starting_points"])
@@ -586,6 +604,15 @@ fn human_analysis(value: &Value) -> bool {
             player_table_with_sources(players, &sources);
             if !sources.is_empty() {
                 println!("* Partial weekly coverage; missing points are unavailable. Column visibility does not change the configured projection source or scoring.");
+                if let Some(metadata) = value["projection_sources"].as_array() {
+                    for source in metadata.iter().filter(|source| {
+                        source["horizons"].as_array().is_some_and(|horizons| {
+                            horizons.iter().any(|horizon| horizon == "season_total")
+                        })
+                    }) {
+                        println!("  {} includes explicit season totals; no weekly allocation is inferred.", scalar(&source["source"]));
+                    }
+                }
             }
             if let Some(lineups) = value["lineups"].as_array() {
                 for lineup in lineups {
@@ -685,7 +712,7 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
         if scored {
             line.push_str(&format!(
                 " {:>10} {:>10}",
-                scalar(&row["projected_points"]),
+                estimate_scalar(&row["projected_points"], &row["projected_estimated_stats"]),
                 scalar(&row["recent_points"])
             ));
         }
@@ -697,7 +724,7 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
                 row["scores"]
                     .as_array()
                     .and_then(|scores| scores.iter().find(|s| s["strategy"] == id))
-                    .map(|s| scalar(&s["value"]))
+                    .map(score_scalar)
                     .unwrap_or_else(|| "—".into())
             };
             line.push_str(&format!(
@@ -725,7 +752,11 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
                 .map(|p| {
                     let partial = p["points"].is_number()
                         && p["covered_weeks"].as_u64() < p["expected_weeks"].as_u64();
-                    format!("{}{}", scalar(&p["points"]), if partial { "*" } else { "" })
+                    format!(
+                        "{}{}",
+                        estimate_scalar(&p["points"], &p["estimated_stats"]),
+                        if partial { "*" } else { "" }
+                    )
                 })
                 .unwrap_or_else(|| "—".into());
             line.push_str(&format!("  {points:>14}"));
@@ -739,12 +770,15 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
                 row["reference_scores"]
                     .as_array()
                     .and_then(|scores| scores.iter().find(|score| score["strategy"] == id))
-                    .map(|score| scalar(&score["value"]))
+                    .map(score_scalar)
                     .unwrap_or_else(|| "—".into())
             };
             println!(
                 "  Reference · projected {} · VOR {} · lineup gain {} · last season {} ({} weeks)",
-                scalar(&row["reference_projected_points"]),
+                estimate_scalar(
+                    &row["reference_projected_points"],
+                    &row["reference_projected_estimated_stats"]
+                ),
                 reference_score("vor"),
                 reference_score("roster_marginal"),
                 scalar(&row["last_season_reference_points"]),
@@ -752,6 +786,22 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
             );
         }
     }
+}
+
+fn estimate_scalar(value: &Value, fields: &Value) -> String {
+    let estimated = value.is_number() && fields.as_array().is_some_and(|fields| !fields.is_empty());
+    format!("{}{}", if estimated { "≈" } else { "" }, scalar(value))
+}
+fn score_scalar(score: &Value) -> String {
+    let estimated = score["value"].is_number()
+        && score["explanation"]
+            .as_str()
+            .is_some_and(|text| text.contains("Partial estimate"));
+    format!(
+        "{}{}",
+        if estimated { "≈" } else { "" },
+        scalar(&score["value"])
+    )
 }
 
 fn lines(value: &Value) {

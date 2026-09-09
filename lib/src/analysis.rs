@@ -49,7 +49,12 @@ impl<'a> StrategyContext<'a> {
 pub struct PreparedAnalysis {
     pub weeks: Vec<u8>,
     target_week: Option<u8>,
-    projections: BTreeMap<(String, u8), f64>,
+    projections: BTreeMap<(String, Option<u8>), f64>,
+    season_total_context: bool,
+    season_players: BTreeSet<String>,
+    seasonal_week_coverage: BTreeMap<String, BTreeSet<u8>>,
+    player_estimates: BTreeMap<String, BTreeSet<String>>,
+    estimates: BTreeSet<String>,
     totals: BTreeMap<String, f64>,
     recent: BTreeMap<String, f64>,
     replacements: BTreeMap<String, Vec<(String, f64)>>,
@@ -59,7 +64,8 @@ impl PreparedAnalysis {
     pub fn new(state: &LeagueState, query: &Query) -> Self {
         let weeks = selected_weeks(state, query);
         let scoring = PreparedScoring::new(&state.config.scoring);
-        let mut sources: BTreeMap<(&str, u8, &str, bool), &Evidence> = BTreeMap::new();
+        let season_total_context = uses_season_totals(state, query);
+        let mut sources: BTreeMap<(&str, Option<u8>, &str, bool), &Evidence> = BTreeMap::new();
         for entry in state
             .evidence
             .iter()
@@ -77,30 +83,104 @@ impl PreparedAnalysis {
                 sources.insert(key, entry);
             }
         }
-        let mut projection_sums: BTreeMap<(String, u8), (f64, usize)> = BTreeMap::new();
+        let mut projection_sums: BTreeMap<(String, Option<u8>), (f64, usize)> = BTreeMap::new();
+        let mut projection_groups: BTreeMap<(&str, &str), Vec<&Evidence>> = BTreeMap::new();
         let mut actuals: BTreeMap<(&str, u8), &Evidence> = BTreeMap::new();
-        for ((player, week, _, projection), entry) in sources {
+        for ((player, week, source, projection), entry) in sources {
             if projection {
-                if let Some(points) = scoring.score(entry) {
-                    let value = projection_sums.entry((player.into(), week)).or_default();
+                projection_groups
+                    .entry((player, source))
+                    .or_default()
+                    .push(entry);
+                if week.is_some() {
+                    if let Some(points) = scoring.score(entry) {
+                        let value = projection_sums.entry((player.into(), week)).or_default();
+                        value.0 += points;
+                        value.1 += 1;
+                    }
+                }
+            } else if let Some(week) = week {
+                if actuals.get(&(player, week)).is_none_or(|old| {
+                    (entry.known_at, entry.effective_at, &entry.source)
+                        >= (old.known_at, old.effective_at, &old.source)
+                }) {
+                    actuals.insert((player, week), entry);
+                }
+            }
+        }
+        let mut season_players = BTreeSet::new();
+        let mut seasonal_candidates = BTreeSet::new();
+        let mut seasonal_week_coverage: BTreeMap<String, BTreeSet<u8>> = BTreeMap::new();
+        let mut player_estimates: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        if season_total_context {
+            for ((player, _), entries) in &projection_groups {
+                let points = if let Some(season) = entries.iter().find(|entry| entry.week.is_none())
+                {
+                    seasonal_candidates.insert((*player).to_owned());
+                    let points = scoring.score(season);
+                    if points.is_some() {
+                        season_players.insert((*player).to_owned());
+                    }
+                    points
+                } else {
+                    sum_known(entries.iter().map(|entry| {
+                        let points = scoring.score(entry);
+                        if points.is_some() {
+                            if let Some(week) = entry.week {
+                                seasonal_week_coverage
+                                    .entry((*player).into())
+                                    .or_default()
+                                    .insert(week);
+                            }
+                        }
+                        points
+                    }))
+                };
+                if let Some(points) = points {
+                    let value = projection_sums.entry(((*player).into(), None)).or_default();
                     value.0 += points;
                     value.1 += 1;
                 }
-            } else if actuals.get(&(player, week)).is_none_or(|old| {
-                (entry.known_at, entry.effective_at, &entry.source)
-                    >= (old.known_at, old.effective_at, &old.source)
-            }) {
-                actuals.insert((player, week), entry);
             }
         }
+        for ((player, _), entries) in projection_groups {
+            let seasonal = season_total_context && entries.iter().any(|entry| entry.week.is_none());
+            for entry in entries.into_iter().filter(|entry| {
+                if seasonal {
+                    entry.week.is_none()
+                } else {
+                    entry.week.is_some_and(|week| weeks.contains(&week))
+                }
+            }) {
+                if !entry.estimated_stats.is_empty() && scoring.score(entry).is_some() {
+                    player_estimates
+                        .entry(player.into())
+                        .or_default()
+                        .extend(scoring.estimates(entry));
+                }
+            }
+        }
+        let estimates = player_estimates
+            .values()
+            .flat_map(|fields| fields.iter().cloned())
+            .collect();
         let projections: BTreeMap<_, _> = projection_sums
             .into_iter()
             .map(|(key, (sum, count))| (key, sum / count as f64))
             .collect();
         let mut totals = BTreeMap::new();
         for ((player, week), points) in &projections {
-            if weeks.contains(week) {
+            if if season_total_context {
+                week.is_none()
+            } else {
+                week.is_some_and(|week| weeks.contains(&week))
+            } {
                 *totals.entry(player.clone()).or_default() += points;
+            }
+        }
+        for player in seasonal_candidates {
+            if !totals.contains_key(&player) {
+                season_players.insert(player);
             }
         }
         let mut recent_games: BTreeMap<String, Vec<(u8, f64)>> = BTreeMap::new();
@@ -155,6 +235,11 @@ impl PreparedAnalysis {
         Self {
             weeks,
             target_week: query.week,
+            season_total_context,
+            season_players,
+            seasonal_week_coverage,
+            player_estimates,
+            estimates,
             projections,
             totals,
             recent,
@@ -163,16 +248,38 @@ impl PreparedAnalysis {
     }
 
     pub fn projection(&self, player: &str, week: u8) -> Option<f64> {
-        self.projections.get(&(player.into(), week)).copied()
+        self.period_projection(player, Some(week))
     }
     pub fn projected_total(&self, player: &str) -> Option<f64> {
         self.totals.get(player).copied()
     }
-    pub fn projected_covered_weeks(&self, player: &str) -> usize {
-        self.weeks
-            .iter()
-            .filter(|week| self.projections.contains_key(&(player.into(), **week)))
-            .count()
+    pub fn projected_covered_weeks(&self, player: &str) -> Option<usize> {
+        if self.season_total_context {
+            return (!self.season_players.contains(player)).then(|| {
+                self.seasonal_week_coverage
+                    .get(player)
+                    .map_or(0, BTreeSet::len)
+            });
+        }
+        (!self.season_players.contains(player)).then(|| {
+            self.weeks
+                .iter()
+                .filter(|week| {
+                    self.projections
+                        .contains_key(&(player.into(), Some(**week)))
+                })
+                .count()
+        })
+    }
+    fn periods(&self) -> Vec<Option<u8>> {
+        if self.season_total_context {
+            vec![None]
+        } else {
+            self.weeks.iter().copied().map(Some).collect()
+        }
+    }
+    fn period_projection(&self, player: &str, week: Option<u8>) -> Option<f64> {
+        self.projections.get(&(player.into(), week)).copied()
     }
     pub fn recent_mean(&self, player: &str) -> Option<f64> {
         self.recent.get(player).copied()
@@ -192,6 +299,19 @@ impl<'a> PreparedScoring<'a> {
             fingerprint: scoring.fingerprint(),
             weights: serde_json::to_value(scoring).unwrap_or_default(),
         }
+    }
+
+    fn estimates(&self, evidence: &Evidence) -> impl Iterator<Item = String> + '_ {
+        evidence
+            .estimated_stats
+            .clone()
+            .into_iter()
+            .filter(|field| {
+                self.weights
+                    .get(field)
+                    .and_then(serde_json::Value::as_f64)
+                    .is_some_and(|weight| weight != 0.)
+            })
     }
 
     fn score(&self, evidence: &Evidence) -> Option<f64> {
@@ -223,7 +343,7 @@ impl<'a> PreparedScoring<'a> {
 struct PreparedAddition {
     drop: Option<String>,
     roster: Vec<String>,
-    weekly: Vec<(u8, Vec<f64>)>,
+    weekly: Vec<(Option<u8>, Vec<f64>)>,
 }
 
 struct PreparedRoster {
@@ -250,10 +370,10 @@ impl PreparedRoster {
         let mut additions = Vec::new();
         for (drop, roster) in alternatives {
             let weekly = prepared
-                .weeks
-                .iter()
+                .periods()
+                .into_iter()
                 .map(|week| {
-                    lineup_values(state, &roster, prepared, *week).map(|values| (*week, values))
+                    lineup_values(state, &roster, prepared, week).map(|values| (week, values))
                 })
                 .collect::<Result<_>>()?;
             additions.push(PreparedAddition {
@@ -287,7 +407,7 @@ impl PreparedRoster {
             for (week, values) in &alternative.weekly {
                 let mut best_week = best_assignment(values);
                 if available_for_week(record, *week, prepared) {
-                    if let Some(projected) = prepared.projection(player, *week) {
+                    if let Some(projected) = prepared.period_projection(player, *week) {
                         for (index, _) in
                             state
                                 .config
@@ -333,7 +453,7 @@ fn lineup_values(
     state: &LeagueState,
     roster: &[String],
     prepared: &PreparedAnalysis,
-    week: u8,
+    week: Option<u8>,
 ) -> Result<Vec<f64>> {
     if state.config.starters.len() > 18 {
         return Err(Error::Invalid(
@@ -347,7 +467,7 @@ fn lineup_values(
         if !available_for_week(record, week, prepared) {
             continue;
         }
-        let Some(points) = prepared.projection(player, week) else {
+        let Some(points) = prepared.period_projection(player, week) else {
             continue;
         };
         for mask in (0..values.len()).rev() {
@@ -384,7 +504,8 @@ fn best_assignment(values: &[f64]) -> (u32, f64) {
         .unwrap_or((0, 0.0))
 }
 
-fn available_for_week(player: &Player, week: u8, prepared: &PreparedAnalysis) -> bool {
+fn available_for_week(player: &Player, week: Option<u8>, prepared: &PreparedAnalysis) -> bool {
+    let Some(week) = week else { return true };
     player.bye_week != Some(week)
         && !(prepared.target_week == Some(week)
             && matches!(
@@ -399,10 +520,10 @@ fn utility_prepared(
     prepared: &PreparedAnalysis,
 ) -> Result<f64> {
     prepared
-        .weeks
-        .iter()
+        .periods()
+        .into_iter()
         .map(|week| {
-            lineup_values(state, roster, prepared, *week).map(|values| best_assignment(&values).1)
+            lineup_values(state, roster, prepared, week).map(|values| best_assignment(&values).1)
         })
         .sum()
 }
@@ -504,7 +625,7 @@ impl Strategy for Baseline {
     fn score(&self, context: &StrategyContext<'_>, player: &str) -> Result<StrategyScore> {
         let state = context.state;
         require_player(state, player)?;
-        let (value, explanation) = match self {
+        let (value, mut explanation) = match self {
             Self::Projected => (context.prepared.projected_total(player), context.state.config.projection_source.as_ref().map_or_else(
                 || "Equal-weight mean of each source's latest eligible projection, summed across the selected weeks.".into(),
                 |source| format!("Latest eligible projections from {source}, summed across the selected weeks."),
@@ -528,6 +649,30 @@ impl Strategy for Baseline {
                 }
             }
         };
+        if matches!(self, Self::Projected) && context.prepared.season_total_context {
+            explanation = context.state.config.projection_source.as_ref().map_or_else(
+                || "Equal-weight blend of each source's latest season total, or its available weekly sum when no season total exists.".into(),
+                |source| format!("Latest season total from {source}, or its available weekly sum when no season total exists."),
+            );
+        }
+        if !matches!(self, Self::Recent) {
+            if context.prepared.season_total_context && !matches!(self, Self::Projected) {
+                explanation.push_str(" Season-total starter proxy; season evidence is never divided into weekly forecasts.");
+            }
+            if if matches!(self, Self::Projected) {
+                context
+                    .prepared
+                    .player_estimates
+                    .get(player)
+                    .is_some_and(|fields| !fields.is_empty())
+            } else {
+                !context.prepared.estimates.is_empty()
+            } {
+                explanation.push_str(
+                    " Partial estimate; omitted stat categories are listed with the result.",
+                );
+            }
+        }
         Ok(StrategyScore {
             strategy: self.definition().id,
             value,
@@ -542,6 +687,7 @@ pub fn strategies() -> Vec<StrategyDefinition> {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AnalysisMeta {
+    pub lineup_basis: String,
     pub as_of: i64,
     pub revision: u64,
     pub season: u16,
@@ -600,6 +746,7 @@ pub struct TeamAnalysis {
     pub players: Vec<PlayerAnalysis>,
     pub lineups: Vec<LineupEvaluation>,
     pub projected_starting_points: f64,
+    pub season_total_starting_points: Option<f64>,
     pub projected_roster_points: Option<f64>,
     pub actual_roster_points: Option<f64>,
     pub position_points: BTreeMap<String, f64>,
@@ -609,16 +756,18 @@ pub struct TeamAnalysis {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftRow {
+    pub projected_estimated_stats: Vec<String>,
+    pub reference_projected_estimated_stats: Vec<String>,
     pub player: Player,
     pub owner: Option<String>,
     pub pick: Option<u32>,
     pub projected_points: Option<f64>,
-    pub projected_covered_weeks: usize,
+    pub projected_covered_weeks: Option<usize>,
     pub recent_points: Option<f64>,
     pub last_season_points: Option<f64>,
     pub last_season_covered_weeks: usize,
     pub reference_projected_points: Option<f64>,
-    pub reference_projected_covered_weeks: usize,
+    pub reference_projected_covered_weeks: Option<usize>,
     pub reference_scores: Vec<StrategyScore>,
     pub last_season_reference_points: Option<f64>,
     pub last_season_reference_covered_weeks: usize,
@@ -626,17 +775,27 @@ pub struct DraftRow {
     pub source_projections: Vec<SourceProjection>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectionHorizon {
+    Weekly,
+    SeasonTotal,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SourceProjection {
+    pub estimated_stats: Vec<String>,
+    pub horizon: ProjectionHorizon,
     pub source: String,
     pub points: Option<f64>,
-    pub covered_weeks: usize,
-    pub expected_weeks: usize,
+    pub covered_weeks: Option<usize>,
+    pub expected_weeks: Option<usize>,
     pub latest_known_at: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProjectionSource {
+    pub horizons: Vec<ProjectionHorizon>,
     pub source: String,
     pub scoring_basis: String,
     pub latest_known_at: i64,
@@ -645,6 +804,8 @@ pub struct ProjectionSource {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftBoard {
+    pub estimated_stats: Vec<String>,
+    pub reference_estimated_stats: Vec<String>,
     pub team_id: String,
     pub projection_source: Option<String>,
     pub last_season: u16,
@@ -705,14 +866,15 @@ fn strategy_models(
     let mut models = Vec::new();
     for definition in registry.definitions() {
         let mut prepared = context.prepared.clone();
-        let explanation = match definition.id.as_str() {
+        let mut explanation = match definition.id.as_str() {
             "projected" | "roster_marginal" => {
                 "Change in feasible projected starting-lineup points; bench production is excluded."
                     .to_owned()
             }
             "recent" => {
-                let week = query.week.unwrap_or(0);
-                prepared.weeks = vec![week];
+                let week = query.week;
+                prepared.weeks = week.into_iter().collect();
+                prepared.season_total_context = week.is_none();
                 prepared.projections = prepared
                     .recent
                     .iter()
@@ -721,7 +883,7 @@ fn strategy_models(
                 "Change in feasible starting-lineup points per game using the last three observed games. A season view measures one representative week.".to_owned()
             }
             "vor" => {
-                let mut replacements: BTreeMap<(String, u8), Vec<(String, f64)>> = BTreeMap::new();
+                let mut replacements: BTreeMap<_, Vec<(String, f64)>> = BTreeMap::new();
                 for ((player, week), points) in &prepared.projections {
                     if state.rosters.iter().any(|entry| &entry.player_id == player) {
                         continue;
@@ -752,8 +914,9 @@ fn strategy_models(
                 "Change in feasible starting-lineup value above the current free-agent replacement baseline, held fixed across the comparison; bench VOR is excluded.".to_owned()
             }
             _ => {
-                let week = query.week.unwrap_or(0);
-                prepared.weeks = vec![week];
+                let week = query.week;
+                prepared.weeks = week.into_iter().collect();
+                prepared.season_total_context = week.is_none();
                 prepared.projections.clear();
                 for player in state.players.keys() {
                     if let Some(value) = registry.score(&definition.id, &context, player)?.value {
@@ -770,9 +933,18 @@ fn strategy_models(
                 format!("Change in feasible starting-lineup utility using {} scores; lower-is-better scores are inverted into improvement units.",definition.label)
             }
         };
+        if definition.id != "recent" {
+            if context.prepared.season_total_context {
+                explanation
+                    .push_str(" Season-total starter proxy; weekly performance is not simulated.");
+            }
+            if !context.prepared.estimates.is_empty() {
+                explanation.push_str(" Partial estimate; omitted stat contributions are zero.");
+            }
+        }
         prepared.totals.clear();
         for ((player, week), points) in &prepared.projections {
-            if prepared.weeks.contains(week) {
+            if prepared.periods().contains(week) {
                 *prepared.totals.entry(player.clone()).or_default() += points;
             }
         }
@@ -876,6 +1048,16 @@ fn selected_projection(state: &LeagueState, evidence: &Evidence) -> bool {
             .is_none_or(|source| source == &evidence.source)
 }
 
+fn uses_season_totals(state: &LeagueState, query: &Query) -> bool {
+    query.week.is_none()
+        && state.evidence.iter().any(|entry| {
+            entry.week.is_none()
+                && matches!(entry.kind, EvidenceKind::Projection)
+                && eligible(entry, query)
+                && selected_projection(state, entry)
+        })
+}
+
 fn same_kind(left: &EvidenceKind, right: &EvidenceKind) -> bool {
     matches!(
         (left, right),
@@ -900,7 +1082,7 @@ pub(crate) fn points_at(
     let mut sources: BTreeMap<&str, &Evidence> = BTreeMap::new();
     for evidence in &state.evidence {
         if evidence.player_id != player
-            || evidence.week != week
+            || evidence.week != Some(week)
             || !same_kind(&evidence.kind, &kind)
             || !eligible(evidence, query)
             || !selected_projection(state, evidence)
@@ -933,7 +1115,7 @@ pub(crate) fn selected_weeks(state: &LeagueState, query: &Query) -> Vec<u8> {
             .evidence
             .iter()
             .filter(|entry| eligible(entry, query) && selected_projection(state, entry))
-            .map(|entry| entry.week)
+            .filter_map(|entry| entry.week)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -953,9 +1135,11 @@ fn recent_mean(state: &LeagueState, player: &str, query: &Query) -> Option<f64> 
             eligible(entry, query)
                 && entry.player_id == player
                 && matches!(entry.kind, EvidenceKind::Actual)
-                && query.week.is_none_or(|week| entry.week < week)
+                && query
+                    .week
+                    .is_none_or(|week| entry.week.is_some_and(|value| value < week))
         })
-        .map(|entry| entry.week)
+        .filter_map(|entry| entry.week)
         .collect();
     let values: Vec<_> = weeks
         .into_iter()
@@ -977,7 +1161,7 @@ fn metadata_for_player(state: &LeagueState, query: &Query, player: Option<&str>)
         .filter(|entry| {
             eligible(entry, query)
                 && selected_projection(state, entry)
-                && query.week.is_none_or(|week| entry.week == week)
+                && query.week.is_none_or(|week| entry.week == Some(week))
                 && player.is_none_or(|player| entry.player_id == player)
         })
         .collect();
@@ -993,7 +1177,27 @@ fn metadata_for_player(state: &LeagueState, query: &Query, player: Option<&str>)
             warnings.push(format!("No eligible projection from selected source {source}; other providers are not substituted."));
         }
     }
+    if uses_season_totals(state, query) {
+        warnings.push("Season-total starter proxy: candidates use season totals or available weekly sums in one feasible lineup; this is not a simulation of weekly starters, byes, or injuries.".into());
+    }
+    let scoring = PreparedScoring::new(&state.config.scoring);
+    let estimated: BTreeSet<_> = evidence
+        .iter()
+        .flat_map(|entry| scoring.estimates(entry))
+        .collect();
+    if !estimated.is_empty() {
+        warnings.push(format!(
+            "Partial estimate: omitted stat contributions are zero for {}.",
+            estimated.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
     AnalysisMeta {
+        lineup_basis: if uses_season_totals(state, query) {
+            "season_total_proxy"
+        } else {
+            "weekly_lineups"
+        }
+        .into(),
         as_of: query.as_of,
         revision: state.revision,
         season: query.season,
@@ -1004,6 +1208,39 @@ fn metadata_for_player(state: &LeagueState, query: &Query, player: Option<&str>)
         latest_known_at: evidence.iter().map(|entry| entry.known_at).max(),
         warnings,
     }
+}
+
+fn season_points_at(state: &LeagueState, player: &str, query: &Query) -> Option<f64> {
+    let mut latest: BTreeMap<(&str, Option<u8>), &Evidence> = BTreeMap::new();
+    for entry in state.evidence.iter().filter(|entry| {
+        entry.player_id == player
+            && matches!(entry.kind, EvidenceKind::Projection)
+            && eligible(entry, query)
+            && selected_projection(state, entry)
+    }) {
+        let key = (entry.source.as_str(), entry.week);
+        if latest.get(&key).is_none_or(|old| {
+            (entry.known_at, entry.effective_at) >= (old.known_at, old.effective_at)
+        }) {
+            latest.insert(key, entry);
+        }
+    }
+    let mut sources: BTreeMap<&str, Vec<&Evidence>> = BTreeMap::new();
+    for ((source, _), entry) in latest {
+        sources.entry(source).or_default().push(entry);
+    }
+    let scoring = PreparedScoring::new(&state.config.scoring);
+    let values: Vec<_> = sources
+        .into_values()
+        .filter_map(|entries| {
+            if let Some(season) = entries.iter().find(|entry| entry.week.is_none()) {
+                scoring.score(season)
+            } else {
+                sum_known(entries.iter().map(|entry| scoring.score(entry)))
+            }
+        })
+        .collect();
+    (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
 }
 
 pub fn player_analysis(state: &LeagueState, player: &str, query: &Query) -> Result<PlayerAnalysis> {
@@ -1018,7 +1255,7 @@ pub fn player_analysis(state: &LeagueState, player: &str, query: &Query) -> Resu
                 .filter(|entry| {
                     eligible(entry, query)
                         && entry.player_id == player
-                        && entry.week == week
+                        && entry.week == Some(week)
                         && matches!(entry.kind, EvidenceKind::Actual)
                 })
                 .map(|entry| entry.effective_at)
@@ -1042,7 +1279,7 @@ pub fn player_analysis(state: &LeagueState, player: &str, query: &Query) -> Resu
                 .filter(|entry| {
                     eligible(entry, query)
                         && entry.player_id == player
-                        && entry.week == week
+                        && entry.week == Some(week)
                         && matches!(entry.kind, EvidenceKind::Actual)
                 })
                 .max_by_key(|entry| (entry.known_at, entry.effective_at))
@@ -1056,13 +1293,17 @@ pub fn player_analysis(state: &LeagueState, player: &str, query: &Query) -> Resu
             }
         })
         .collect();
-    let projected_points = sum_known(weeks.iter().map(|week| week.projected));
+    let projected_points = if uses_season_totals(state, query) {
+        season_points_at(state, player, query)
+    } else {
+        sum_known(weeks.iter().map(|week| week.projected))
+    };
     let actual_points = sum_known(weeks.iter().map(|week| week.actual));
     let recent_points = recent_mean(state, player, query);
     let projection_count = weeks.iter().filter(|week| week.projected.is_some()).count();
     let recent_minus_projection = recent_points
         .zip(projected_points)
-        .filter(|_| projection_count > 0)
+        .filter(|_| projection_count > 0 && !uses_season_totals(state, query))
         .map(|(recent, projected)| recent - projected / projection_count as f64);
     let mut usage: BTreeMap<u8, &Evidence> = BTreeMap::new();
     for entry in state.evidence.iter().filter(|entry| {
@@ -1070,12 +1311,15 @@ pub fn player_analysis(state: &LeagueState, player: &str, query: &Query) -> Resu
             && entry.player_id == player
             && matches!(entry.kind, EvidenceKind::Actual)
             && entry.opportunity.is_some()
-            && query.week.is_none_or(|week| entry.week < week)
+            && query
+                .week
+                .is_none_or(|week| entry.week.is_some_and(|value| value < week))
     }) {
-        if usage.get(&entry.week).is_none_or(|old| {
+        let Some(week) = entry.week else { continue };
+        if usage.get(&week).is_none_or(|old| {
             (entry.known_at, entry.effective_at) >= (old.known_at, old.effective_at)
         }) {
-            usage.insert(entry.week, entry);
+            usage.insert(week, entry);
         }
     }
     let last_two: Vec<_> = usage
@@ -1164,7 +1408,7 @@ fn optimize_lineup_prepared(
     choices[0] = vec![None; slots.len()];
     for player in roster.iter().collect::<BTreeSet<_>>() {
         let record = require_player(state, player)?;
-        if !available_for_week(record, week, prepared) {
+        if !available_for_week(record, Some(week), prepared) {
             continue;
         }
         let Some(points) = prepared.projection(player, week) else {
@@ -1266,6 +1510,10 @@ pub fn team_analysis(state: &LeagueState, team: &str, query: &Query) -> Result<T
     Ok(TeamAnalysis {
         team_id: team.into(),
         projected_starting_points: lineups.iter().map(|lineup| lineup.projected_points).sum(),
+        season_total_starting_points: prepared
+            .season_total_context
+            .then(|| utility_prepared(state, &roster, &prepared))
+            .transpose()?,
         projected_roster_points: sum_known(players.iter().map(|player| player.projected_points)),
         actual_roster_points: sum_known(players.iter().map(|player| player.actual_points)),
         players,
@@ -1287,11 +1535,11 @@ fn projection_columns(
     Vec<ProjectionSource>,
     BTreeMap<String, Vec<SourceProjection>>,
 ) {
-    let mut latest: BTreeMap<(&str, &str, u8), &Evidence> = BTreeMap::new();
+    let mut latest: BTreeMap<(&str, &str, Option<u8>), &Evidence> = BTreeMap::new();
     for entry in state.evidence.iter().filter(|entry| {
         eligible(entry, query)
             && matches!(entry.kind, EvidenceKind::Projection)
-            && query.week.is_none_or(|week| entry.week == week)
+            && query.week.is_none_or(|week| entry.week == Some(week))
     }) {
         let key = (entry.source.as_str(), entry.player_id.as_str(), entry.week);
         if latest.get(&key).is_none_or(|old| {
@@ -1304,49 +1552,78 @@ fn projection_columns(
         || {
             latest
                 .keys()
-                .map(|(_, _, week)| *week as usize)
+                .filter_map(|(_, _, week)| *week)
                 .max()
                 .unwrap_or(18)
-                .max(18)
+                .max(18) as usize
         },
         |_| 1,
     );
-    let scoring = PreparedScoring::new(&state.config.scoring);
-    let mut totals: BTreeMap<(&str, &str), SourceProjection> = BTreeMap::new();
-    let mut bases: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+    let mut groups: BTreeMap<(&str, &str), Vec<&Evidence>> = BTreeMap::new();
     for ((source, player, _), entry) in latest {
-        let basis = bases.entry(source).or_default();
-        basis.0 |= entry.stats.is_some();
-        basis.1 |= entry.stats.is_none() && entry.points.is_some();
-        let total = totals
-            .entry((source, player))
-            .or_insert_with(|| SourceProjection {
-                source: source.into(),
-                points: None,
-                covered_weeks: 0,
-                expected_weeks,
-                latest_known_at: entry.known_at,
-            });
-        total.latest_known_at = total.latest_known_at.max(entry.known_at);
-        if let Some(points) = scoring.score(entry) {
-            total.points = Some(total.points.unwrap_or(0.) + points);
-            total.covered_weeks += 1;
-        }
+        groups.entry((source, player)).or_default().push(entry);
     }
+    let scoring = PreparedScoring::new(&state.config.scoring);
     let mut sources: BTreeMap<String, ProjectionSource> = BTreeMap::new();
+    let mut bases: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
     let mut players: BTreeMap<String, Vec<SourceProjection>> = BTreeMap::new();
-    for ((source, player), total) in totals {
+    for ((source, player), mut entries) in groups {
+        let seasonal = entries.iter().any(|entry| entry.week.is_none());
+        if seasonal {
+            entries.retain(|entry| entry.week.is_none());
+        }
+        let scored: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| scoring.score(entry).map(|points| (*entry, points)))
+            .collect();
+        let points = sum_known(scored.iter().map(|(_, points)| Some(*points)));
+        let covered = scored.len();
+        let latest_known_at = entries.iter().map(|entry| entry.known_at).max().unwrap();
+        let horizon = if seasonal {
+            ProjectionHorizon::SeasonTotal
+        } else {
+            ProjectionHorizon::Weekly
+        };
+        let estimated_stats = scored
+            .iter()
+            .flat_map(|(entry, _)| scoring.estimates(entry))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let total = SourceProjection {
+            estimated_stats,
+            source: source.into(),
+            points,
+            horizon,
+            covered_weeks: (!seasonal).then_some(covered),
+            expected_weeks: (!seasonal).then_some(expected_weeks),
+            latest_known_at,
+        };
         let metadata = sources
             .entry(source.into())
             .or_insert_with(|| ProjectionSource {
                 source: source.into(),
-                scoring_basis: crate::sources::scoring_basis(bases[source].0, bases[source].1),
+                scoring_basis: String::new(),
+                horizons: Vec::new(),
                 players: 0,
-                latest_known_at: total.latest_known_at,
+                latest_known_at,
             });
-        metadata.latest_known_at = metadata.latest_known_at.max(total.latest_known_at);
-        metadata.players += usize::from(total.points.is_some());
+        metadata.latest_known_at = metadata.latest_known_at.max(latest_known_at);
+        metadata.players += usize::from(points.is_some());
+        if !metadata.horizons.contains(&horizon) {
+            metadata.horizons.push(horizon);
+            metadata.horizons.sort();
+        }
+        let basis = bases.entry(source).or_default();
+        for entry in entries {
+            basis.0 |= entry.stats.is_some();
+            basis.1 |= entry.stats.is_none() && entry.points.is_some();
+        }
         players.entry(player.into()).or_default().push(total);
+    }
+    for (source, metadata) in &mut sources {
+        let basis = bases[source.as_str()];
+        metadata.scoring_basis = crate::sources::scoring_basis(basis.0, basis.1);
     }
     (sources.into_values().collect(), players)
 }
@@ -1362,7 +1639,8 @@ fn last_season_totals(state: &LeagueState, query: &Query) -> BTreeMap<String, (f
             && entry.known_at <= query.as_of
             && entry.effective_at <= query.as_of
     }) {
-        let key = (entry.player_id.as_str(), entry.week);
+        let Some(week) = entry.week else { continue };
+        let key = (entry.player_id.as_str(), week);
         if latest.get(&key).is_none_or(|old| {
             (entry.known_at, entry.effective_at, &entry.source)
                 >= (old.known_at, old.effective_at, &old.source)
@@ -1425,6 +1703,13 @@ pub fn draft_board_with_registry(
             })
             .collect::<Result<_>>()?;
         rows.push(DraftRow {
+            projected_estimated_stats: context
+                .prepared
+                .player_estimates
+                .get(&player.id)
+                .map(|fields| fields.iter().cloned().collect())
+                .unwrap_or_default(),
+            reference_projected_estimated_stats: Vec::new(),
             player: player.clone(),
             owner: owner.map(|entry| entry.team_id.clone()),
             pick: state
@@ -1438,7 +1723,7 @@ pub fn draft_board_with_registry(
             last_season_points: last_season.get(&player.id).map(|total| total.0),
             last_season_covered_weeks: last_season.get(&player.id).map_or(0, |total| total.1),
             reference_projected_points: None,
-            reference_projected_covered_weeks: 0,
+            reference_projected_covered_weeks: Some(0),
             reference_scores: Vec::new(),
             last_season_reference_points: None,
             last_season_reference_covered_weeks: 0,
@@ -1472,6 +1757,8 @@ pub fn draft_board_with_registry(
         meta.warnings.push(format!("{missing} players have no usable numeric projection; unknown production is not a zero-point forecast."));
     }
     Ok(DraftBoard {
+        estimated_stats: context.prepared.estimates.iter().cloned().collect(),
+        reference_estimated_stats: Vec::new(),
         team_id: team.into(),
         strategies: definitions,
         projection_source: state.config.projection_source.clone(),
@@ -1501,7 +1788,14 @@ pub fn draft_board_comparison(
     reference.config.scoring = scoring.clone();
     let context = StrategyContext::new(&reference, team, query)?;
     let last_season = last_season_totals(&reference, query);
+    board.reference_estimated_stats = context.prepared.estimates.iter().cloned().collect();
     for row in &mut board.players {
+        row.reference_projected_estimated_stats = context
+            .prepared
+            .player_estimates
+            .get(&row.player.id)
+            .map(|fields| fields.iter().cloned().collect())
+            .unwrap_or_default();
         row.reference_projected_points = context.prepared.projected_total(&row.player.id);
         row.reference_projected_covered_weeks =
             context.prepared.projected_covered_weeks(&row.player.id);
@@ -1609,9 +1903,21 @@ pub fn waiver_candidates_with_strategy(
                 .collect();
             after.push(player.clone());
             let after_points = utility_prepared(state, &after, &prepared)?;
-            opportunities.push(WaiverEvaluation { team_id:team.into(), add:player.clone(),drop,projected_gain:after_points-before_points,before_points,after_points,
-                strategy_gains:strategy_deltas(state,&before,&after,&models)?,
-                explanation:format!("Improves {strategy} starting-lineup utility after the required drop. Acquisition probability and bid price are not estimated.") });
+            opportunities.push(WaiverEvaluation {
+                team_id: team.into(),
+                add: player.clone(),
+                drop,
+                projected_gain: after_points - before_points,
+                before_points,
+                after_points,
+                strategy_gains: strategy_deltas(state, &before, &after, &models)?,
+                explanation: format!(
+                    "{} Projected gain uses {}{}. Acquisition probability and bid price are not estimated.",
+                    primary.explanation,
+                    if prepared.season_total_context { "a season-total starter proxy" } else { "weekly starting-lineup forecasts" },
+                    if prepared.estimates.is_empty() { "" } else { " and is a partial estimate" }
+                ),
+            });
         }
     }
     opportunities.sort_by(|left, right| {
@@ -1764,6 +2070,20 @@ fn evaluate_trade_prepared(
         });
     }
     let mut warnings = vec!["Partner value is an estimate of roster fit, not a trade acceptance probability. No trade is executed by this analysis.".into()];
+    if prepared.season_total_context {
+        warnings.push("Season-total starter proxy; weekly performance is not simulated.".into());
+    }
+    if !prepared.estimates.is_empty() {
+        warnings.push(format!(
+            "Partial estimate; omitted contributions are zero for {}.",
+            prepared
+                .estimates
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     if transfers
         .iter()
         .any(|transfer| prepared.projected_total(&transfer.player).is_none())

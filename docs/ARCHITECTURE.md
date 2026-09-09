@@ -18,7 +18,10 @@ complete revisions atomically.
 **Evidence has a clock.** Projection targets are distinct from when information
 became available. Replay reconstructs knowledge at each cutoff, chooses a
 lineup, then evaluates later outcomes separately. Missing projections and
-unsupported scoring categories remain unavailable. Strategy estimates expose
+unsupported scoring categories remain unavailable. Explicit partial forecasts
+identify omitted scoring inputs. Season totals remain distinct from weekly
+forecasts; season lineup estimates never imply weekly substitution forecasts.
+Strategy estimates expose
 assumptions; they do not imply demonstrated championship gains.
 
 **Interfaces serve both audiences.** Humans scan compact rankings, compare
