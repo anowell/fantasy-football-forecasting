@@ -2,7 +2,12 @@
   import DraftValueControls from './DraftValueControls.svelte';
   import type { DraftBoard } from './analysis';
   import { league } from './league';
-  import { projectionSourceLabel, strategyDescription, strategyLabel } from './strategyDisplay';
+  import {
+    projectionSourceLabel,
+    strategyDescription,
+    strategyLabel,
+    upsideDescription,
+  } from './strategyDisplay';
   import type { LeagueState, Strategy } from './types';
   let {
     snapshot,
@@ -16,7 +21,7 @@
     strategies: Strategy[];
   } = $props();
 
-  function sourceVisible(source: string) {
+  function sourceSelected(source: string) {
     return (
       snapshot.config.projection_columns == null ||
       snapshot.config.projection_columns.includes(source)
@@ -50,8 +55,9 @@
     <fieldset>
       <legend>Projection sources</legend>
       <p>
-        Selected sources appear as columns and are averaged for Projected, VOR, VONA and Lineup
-        gain. Select none to leave those forecasts unavailable.
+        Selected sources supply Projected and Upside. Select none to leave those forecasts
+        unavailable. Choose the basis for VOR, VONA and Lineup gain below; each imported source
+        remains available there regardless of this selection.
       </p>
       {#each sources as source}
         <label
@@ -59,7 +65,7 @@
         >
           <input
             type="checkbox"
-            checked={sourceVisible(source.source)}
+            checked={sourceSelected(source.source)}
             onchange={(event) => toggleSource(source.source, event.currentTarget.checked)}
           />
           <span>{projectionSourceLabel(source.source)}</span>
@@ -69,6 +75,43 @@
           No projection sources loaded. <a href="/settings">Import projections in Settings →</a>
         </p>
       {/each}
+    </fieldset>
+    <fieldset class="draft-upside-controls">
+      <legend>Upside</legend>
+      <label>
+        <input
+          type="checkbox"
+          checked={snapshot.config.show_upside ?? true}
+          onchange={(event) =>
+            league.enqueue({
+              action: 'configure',
+              config: { ...snapshot.config, show_upside: event.currentTarget.checked },
+            })}
+        />
+        <span>Upside</span>
+      </label>
+      <label for="upside-optimism"
+        >Upside optimism · {Math.round((snapshot.config.upside_optimism ?? 0.5) * 100)}%</label
+      >
+      <input
+        id="upside-optimism"
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        value={(snapshot.config.upside_optimism ?? 0.5) * 100}
+        aria-describedby="upside-preference upside-description"
+        onchange={(event) =>
+          league.enqueue({
+            action: 'configure',
+            config: {
+              ...snapshot.config,
+              upside_optimism: Number(event.currentTarget.value) / 100,
+            },
+          })}
+      />
+      <p id="upside-preference">Prefer more probable upside → Go all in on maximal upside</p>
+      <p id="upside-description">{upsideDescription} This does not model breakout likelihood.</p>
     </fieldset>
     <fieldset>
       <legend>Analysis</legend>
@@ -108,7 +151,7 @@
         </div>
       {/each}
     </fieldset>
-    <DraftValueControls {snapshot} {board} />
+    <DraftValueControls {snapshot} {board} {sources} />
     <p>
       Analysis checkboxes only show or hide metrics. Coverage and omitted scoring inputs remain in
       value tooltips and Strategy evidence.

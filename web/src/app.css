@@ -940,6 +940,9 @@ pre {
   width: auto;
   accent-color: var(--lime);
 }
+.draft-columns .draft-upside-controls input[type='range'] {
+  width: 100%;
+}
 .draft-columns p {
   font-size: 11px;
   line-height: 1.5;

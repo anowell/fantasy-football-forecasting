@@ -1,6 +1,70 @@
 use std::process::Command;
 
 #[test]
+fn upside_sort_and_value_basis_are_exposed_to_cli_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("league.json");
+    let evidence = [
+        ("p1", "Alpha", 40.),
+        ("p1", "Beta", 0.),
+        ("p2", "Beta", 25.),
+    ]
+    .into_iter()
+    .map(|(player, source, points)| {
+        serde_json::from_value(serde_json::json!({
+            "player_id":player,"source":source,"points":points,"season":2026,"week":1,
+            "kind":"projection","known_at":1,"effective_at":1
+        }))
+        .unwrap()
+    })
+    .collect();
+    let store = seeded_store(&path, evidence);
+    let mut config = store.read().unwrap().state.config;
+    config.upside_optimism = 1.;
+    config.value_projection = fff::ValueProjection::Upside;
+    store
+        .execute(fff::CommandRequest {
+            id: "upside-settings".into(),
+            expected_revision: None,
+            effective_at: 1,
+            source: "test".into(),
+            reason: None,
+            action: fff::Action::Configure { config },
+        })
+        .unwrap();
+    let args = [
+        "draft",
+        "--team",
+        "a",
+        "--week",
+        "1",
+        "--sort",
+        "upside_points",
+    ];
+    let board = success(cli(&path, env!("CARGO_BIN_EXE_fff"), &args));
+    let first = &board["players"][0];
+    assert_eq!(first["player"]["id"], "p1");
+    assert_eq!(first["projected_points"], 20.);
+    assert_eq!(first["upside_points"], 40.);
+    assert_eq!(first["value_projected_points"], 40.);
+    assert_eq!(board["value_projection"], "upside");
+    let text = Command::new(env!("CARGO_BIN_EXE_fff"))
+        .arg("--store")
+        .arg(&path)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("PROJECTED     UPSIDE"));
+    assert!(text.contains("Draft value basis: Upside"));
+    assert!(fff_cli::schema()["bench_upside"]["formula"]
+        .as_str()
+        .unwrap()
+        .contains("mean"));
+}
+
+#[test]
 fn draft_reference_flag_keeps_primary_points_and_marks_the_reference_rules() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("league.json");

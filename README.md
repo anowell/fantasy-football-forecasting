@@ -28,9 +28,19 @@ Draft table cells show plain numbers. FFToday, for example, does not publish
 fumbles lost. ESPN's endpoint is undocumented; this integration does not use the
 preseason Clay PDF.
 In the Draft room, select projection sources in Columns. Projected averages
-those sources; lineup gain, VOR and VONA use the same selection. Selecting none leaves
-forecast values unavailable. Missing provider values are excluded from the
-average, not replaced with zero.
+those sources; select one to see its forecast. Upside appears beside Projected.
+Its optimism slider blends the average toward the highest available selected-source
+forecast: 0% uses the average, 100% uses the highest. This is an optimistic
+scenario, not a measured breakout probability or ceiling. One source gives no
+uplift; selecting none leaves both values unavailable. Missing provider values
+are excluded from the average, not replaced with zero.
+Value-based drafting has a separate Projection basis: the selected-source average,
+Upside, or any individual imported source. VOR, VONA and Lineup gain use that basis;
+Projected remains the average. An explicit source works independently of the
+source checkboxes, and missing values remain unavailable. Opponent projection
+policies continue using the ordinary selected-source average. Seasonal upside
+Lineup gain uses one lineup of season totals to avoid combining different sources'
+weekly highs; it does not model bench insurance or breakout likelihood.
 Columns also configures VOR's shared positional baseline: the last starter in a
 feasible league-wide lineup (including flex), estimated waiver depth including
 bench allocation, or custom positional ranks. VONA compares each player with the
@@ -66,6 +76,10 @@ applied. This reference is not a claim about a provider’s published scoring to
 Agents can request `reference_scoring=ppr` on the board API or use
 `fff draft --reference-scoring ppr`. Points-only imports must
 match the league scoring fingerprint to remain usable after scoring changes.
+Agent configuration exposes `upside_optimism` (0–1), `show_upside`, and
+`value_projection` (`"average"`, `"upside"`, or `{"source":"FFToday"}`).
+Use `fff draft --sort upside_points` for upside ordering; JSON includes the
+chosen basis, scenario description, and reference-scored upside.
 
 If a provider stops returning a forecast, its last imported forecast remains until
 replaced; inspect source timestamps when using older forecasts.

@@ -16,6 +16,7 @@ export interface Slot {
   positions: string[];
 }
 export type EspnRankFormat = 'ppr' | 'standard' | 'superflex' | 'elimination';
+export type ValueProjection = 'average' | 'upside' | { source: string };
 export type VonaModel =
   'roster_marginal' | 'roster_needs_espn_rank' | 'projected' | 'espn_rank' | 'same_position_run';
 export interface LeagueConfig {
@@ -32,6 +33,9 @@ export interface LeagueConfig {
   vona_model: VonaModel;
   espn_rank_format: EspnRankFormat;
   projection_columns: string[] | null;
+  upside_optimism: number;
+  show_upside: boolean;
+  value_projection: ValueProjection;
   analysis_columns: string[] | null;
   draft_order: string[];
   snake: boolean;

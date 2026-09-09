@@ -212,10 +212,19 @@ test('season forecasts identify omitted scoring inputs without inventing weekly 
     'title',
     /omitted contributions for fumbles lost/,
   );
-  const source = page.locator('td[title^="FFToday projections:"]').first();
-  await expect(source).toHaveText('310.0');
-  await expect(source).toHaveAttribute('title', /Full-season forecast/);
-  await expect(source).not.toHaveAttribute('title', /null\/null|0 weeks/);
+  await expect(
+    page.locator('th').getByRole('button', { name: 'FFToday projections', exact: true }),
+  ).toHaveCount(0);
+  await expect(metric.locator('..')).not.toHaveAttribute('title', /null\/null|0 weeks/);
+  await page.getByText('Columns', { exact: true }).click();
+  await expect(
+    page.getByRole('checkbox', { name: 'FFToday projections', exact: true }),
+  ).toBeChecked();
+  await expect(
+    page
+      .getByRole('combobox', { name: 'Projection basis', exact: true })
+      .locator('option[value="source:FFToday projections"]'),
+  ).toHaveText('FFToday projections');
   await expect(page.getByText(/It does not model weekly substitutions/)).toBeVisible();
 });
 

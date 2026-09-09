@@ -33,6 +33,15 @@ pub enum VonaModel {
     EspnRank,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueProjection {
+    #[default]
+    Average,
+    Upside,
+    Source(String),
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum RankingFormat {
@@ -71,6 +80,9 @@ pub struct LeagueConfig {
     pub scoring: Scoring,
     pub strategies: Vec<String>,
     pub projection_columns: Option<Vec<String>>,
+    pub value_projection: ValueProjection,
+    pub upside_optimism: f64,
+    pub show_upside: bool,
     pub analysis_columns: Option<Vec<String>>,
     pub draft_order: Vec<String>,
     pub snake: bool,
@@ -110,6 +122,9 @@ impl Default for LeagueConfig {
             scoring: Scoring::default(),
             strategies: vec!["projected".into(), "vor".into(), "roster_marginal".into()],
             projection_columns: None,
+            value_projection: ValueProjection::Average,
+            upside_optimism: 0.5,
+            show_upside: true,
             analysis_columns: None,
             draft_order: vec![],
             snake: true,

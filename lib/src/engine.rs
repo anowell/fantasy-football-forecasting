@@ -142,6 +142,18 @@ pub fn issues(state: &LeagueState) -> Vec<String> {
 }
 
 pub fn validate_config(config: &LeagueConfig) -> Result<()> {
+    if !config.upside_optimism.is_finite() || !(0.0..=1.0).contains(&config.upside_optimism) {
+        return Err(invalid(
+            "Upside optimism must be finite and between 0 and 1",
+        ));
+    }
+    if let ValueProjection::Source(source) = &config.value_projection {
+        if source.trim().is_empty() || source.len() > 256 {
+            return Err(invalid(
+                "Value projection source must contain 1 to 256 bytes",
+            ));
+        }
+    }
     if !(1900..=2200).contains(&config.season) {
         return Err(invalid("Season must be between 1900 and 2200"));
     }

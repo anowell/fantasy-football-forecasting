@@ -28,6 +28,7 @@ pub struct StrategyContext<'a> {
     pub team: &'a str,
     pub query: &'a Query,
     pub prepared: PreparedAnalysis,
+    value_prepared: Option<PreparedAnalysis>,
     roster: PreparedRoster,
     vona: std::sync::OnceLock<VonaPrepared>,
     rankings: crate::rankings::PreparedRankings,
@@ -42,10 +43,37 @@ impl<'a> StrategyContext<'a> {
             team,
             query,
             prepared,
+            value_prepared: None,
             roster,
             vona: std::sync::OnceLock::new(),
             rankings: crate::rankings::PreparedRankings::new(state, query),
         })
+    }
+
+    fn for_draft(state: &'a LeagueState, team: &'a str, query: &'a Query) -> Result<Self> {
+        let mut context = Self::new(state, team, query)?;
+        context.value_prepared = match &state.config.value_projection {
+            ValueProjection::Average => None,
+            ValueProjection::Upside => {
+                let mut value = context.prepared.clone();
+                value.projections.clone_from(&value.upside_projections);
+                value.season_total_context = query.week.is_none();
+                value.totals.clone_from(&value.upside_totals);
+                value.baselines = crate::vbd::positional_baselines(state, &value.totals);
+                Some(value)
+            }
+            ValueProjection::Source(source) => {
+                Some(PreparedAnalysis::for_source(state, query, Some(source)))
+            }
+        };
+        if context.value_prepared.is_some() {
+            context.roster = PreparedRoster::new(state, team, context.value_prepared())?;
+        }
+        Ok(context)
+    }
+
+    fn value_prepared(&self) -> &PreparedAnalysis {
+        self.value_prepared.as_ref().unwrap_or(&self.prepared)
     }
 }
 
@@ -55,6 +83,8 @@ pub struct PreparedAnalysis {
     pub weeks: Vec<u8>,
     target_week: Option<u8>,
     projections: BTreeMap<(String, Option<u8>), f64>,
+    upside_projections: BTreeMap<(String, Option<u8>), f64>,
+    upside_totals: BTreeMap<String, f64>,
     season_total_context: bool,
     season_players: BTreeSet<String>,
     seasonal_week_coverage: BTreeMap<String, BTreeSet<u8>>,
@@ -67,14 +97,39 @@ pub struct PreparedAnalysis {
 
 impl PreparedAnalysis {
     pub fn new(state: &LeagueState, query: &Query) -> Self {
-        let weeks = selected_weeks(state, query);
+        Self::for_source(state, query, None)
+    }
+
+    fn for_source(state: &LeagueState, query: &Query, source: Option<&str>) -> Self {
+        let selected = |entry: &Evidence| {
+            source.map_or_else(
+                || selected_projection(state, entry),
+                |source| matches!(entry.kind, EvidenceKind::Actual) || entry.source == source,
+            )
+        };
+        let weeks = query.week.map(|week| vec![week]).unwrap_or_else(|| {
+            state
+                .evidence
+                .iter()
+                .filter(|entry| eligible(entry, query) && selected(entry))
+                .filter_map(|entry| entry.week)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        });
         let scoring = PreparedScoring::new(&state.config.scoring);
-        let season_total_context = uses_season_totals(state, query);
+        let season_total_context = query.week.is_none()
+            && state.evidence.iter().any(|entry| {
+                entry.week.is_none()
+                    && matches!(entry.kind, EvidenceKind::Projection)
+                    && eligible(entry, query)
+                    && selected(entry)
+            });
         let mut sources: BTreeMap<(&str, Option<u8>, &str, bool), &Evidence> = BTreeMap::new();
         for entry in state
             .evidence
             .iter()
-            .filter(|entry| eligible(entry, query) && selected_projection(state, entry))
+            .filter(|entry| eligible(entry, query) && selected(entry))
         {
             let key = (
                 entry.player_id.as_str(),
@@ -88,7 +143,8 @@ impl PreparedAnalysis {
                 sources.insert(key, entry);
             }
         }
-        let mut projection_sums: BTreeMap<(String, Option<u8>), (f64, usize)> = BTreeMap::new();
+        let mut projection_sums: BTreeMap<(String, Option<u8>), (f64, usize, f64)> =
+            BTreeMap::new();
         let mut projection_groups: BTreeMap<(&str, &str), Vec<&Evidence>> = BTreeMap::new();
         let mut actuals: BTreeMap<(&str, u8), &Evidence> = BTreeMap::new();
         for ((player, week, source, projection), entry) in sources {
@@ -99,9 +155,14 @@ impl PreparedAnalysis {
                     .push(entry);
                 if week.is_some() {
                     if let Some(points) = scoring.score(entry) {
-                        let value = projection_sums.entry((player.into(), week)).or_default();
+                        let value = projection_sums.entry((player.into(), week)).or_insert((
+                            0.0,
+                            0,
+                            f64::NEG_INFINITY,
+                        ));
                         value.0 += points;
                         value.1 += 1;
+                        value.2 = value.2.max(points);
                     }
                 }
             } else if let Some(week) = week {
@@ -142,9 +203,14 @@ impl PreparedAnalysis {
                     }))
                 };
                 if let Some(points) = points {
-                    let value = projection_sums.entry(((*player).into(), None)).or_default();
+                    let value = projection_sums.entry(((*player).into(), None)).or_insert((
+                        0.0,
+                        0,
+                        f64::NEG_INFINITY,
+                    ));
                     value.0 += points;
                     value.1 += 1;
+                    value.2 = value.2.max(points);
                 }
             }
         }
@@ -169,9 +235,24 @@ impl PreparedAnalysis {
             .values()
             .flat_map(|fields| fields.iter().cloned())
             .collect();
+        let upside_projections: BTreeMap<_, _> = projection_sums
+            .iter()
+            .map(|(key, (sum, count, max))| {
+                let mean = sum / *count as f64;
+                (
+                    key.clone(),
+                    mean + state.config.upside_optimism * (max - mean),
+                )
+            })
+            .collect();
+        let upside_totals = upside_projections
+            .iter()
+            .filter(|((_, week), _)| *week == query.week)
+            .map(|((player, _), points)| (player.clone(), *points))
+            .collect();
         let projections: BTreeMap<_, _> = projection_sums
             .into_iter()
-            .map(|(key, (sum, count))| (key, sum / count as f64))
+            .map(|(key, (sum, count, _))| (key, sum / count as f64))
             .collect();
         let mut totals = BTreeMap::new();
         for ((player, week), points) in &projections {
@@ -220,6 +301,8 @@ impl PreparedAnalysis {
             player_estimates,
             estimates,
             projections,
+            upside_projections,
+            upside_totals,
             totals,
             recent,
             baselines,
@@ -586,7 +669,7 @@ fn prepare_vona(context: &StrategyContext<'_>) -> VonaPrepared {
             VonaModel::SamePositionRun => "Position-run stress scenario: for each position, skip your current turn and assume intervening opponents prefer that position whenever legal, otherwise highest projected total. Compare with its best survivor; this is a stress case, not a probability.",
         }.into(), warnings: Vec::new(),
     };
-    info.assumption.push_str(" The cursor follows the latest recorded pick; historical holes remain empty. Simulation ends at configured draft capacity even when editing is unlocked. No ADP or survival probability is inferred.");
+    info.assumption.push_str(" Opponent projected choices use the selected-source mean; survivor values use the configured value projection basis. The cursor follows the latest recorded pick; historical holes remain empty. Simulation ends at configured draft capacity even when editing is unlocked. No ADP or survival probability is inferred.");
     let rank_model = matches!(model, VonaModel::EspnRank | VonaModel::RosterNeedsEspnRank);
     if rank_model {
         info.assumption.push_str(&format!(
@@ -761,7 +844,7 @@ fn prepare_vona(context: &StrategyContext<'_>) -> VonaPrepared {
             }
             let roster = rosters.get(context.team).cloned().unwrap_or_default();
             let survivor = context
-                .prepared
+                .value_prepared()
                 .totals
                 .iter()
                 .filter(|(id, _)| {
@@ -892,8 +975,8 @@ impl Strategy for Baseline {
             Self::Recent => (context.prepared.recent_mean(player), "Mean of the last three observed games before the selected week; no future outcomes.".into()),
             Self::Vor => {
                 let position = &require_player(state, player)?.position;
-                let replacement = context.prepared.baselines.get(&position.to_uppercase()).and_then(|baseline| baseline.points);
-                (context.prepared.projected_total(player).zip(replacement).map(|(points,replacement)| points-replacement),
+                let replacement = context.value_prepared().baselines.get(&position.to_uppercase()).and_then(|baseline| baseline.points);
+                (context.value_prepared().projected_total(player).zip(replacement).map(|(points,replacement)| points-replacement),
                     "Difference from one shared positional baseline for all players; the configured league-wide starter or waiver-depth allocation includes flex. Baseline identity and rank are included with the board.".into())
             }
             Self::Vona => {
@@ -902,16 +985,16 @@ impl Strategy for Baseline {
                 }
                 let vona = context.vona.get_or_init(|| prepare_vona(context));
                 let baseline = vona.baselines.get(&require_player(state, player)?.position.to_uppercase());
-                (context.prepared.projected_total(player).zip(baseline.and_then(|b| b.points)).map(|(p,b)| p-b), "Difference from the best same-position survivor under the board’s explicit waiting scenario; a surviving leader scores zero.".into())
+                (context.value_prepared().projected_total(player).zip(baseline.and_then(|b| b.points)).map(|(p,b)| p-b), "Difference from the best same-position survivor under the board’s explicit waiting scenario; a surviving leader scores zero.".into())
             }
             Self::RosterGain => {
                 let roster = roster_ids(state, context.team);
                 if roster.iter().any(|id| id == player) {
                     (Some(0.0), "Already on this roster.".into())
-                } else if context.prepared.projected_total(player).is_none() {
+                } else if context.value_prepared().projected_total(player).is_none() {
                     (None, "No eligible projection for this player.".into())
                 } else {
-                    let (_, delta) = context.roster.best_add(state,&context.prepared,player)?;
+                    let (_, delta) = context.roster.best_add(state,context.value_prepared(),player)?;
                     (delta, "Change in the best feasible projected starting lineups, including a required drop; bench points are not counted as starter points.".into())
                 }
             }
@@ -919,8 +1002,24 @@ impl Strategy for Baseline {
         if matches!(self, Self::Projected) && context.query.week.is_none() {
             explanation = "Equal-weight mean of selected sources' latest season totals, or their available weekly sums when no season total exists. Missing values are excluded.".into();
         }
+        if matches!(self, Self::Vor | Self::Vona | Self::RosterGain)
+            && context.value_prepared.is_some()
+        {
+            explanation.push_str(&format!(
+                " Value projection basis: {}.",
+                match &state.config.value_projection {
+                    ValueProjection::Average => "selected-source average".to_owned(),
+                    ValueProjection::Upside => format!(
+                        "heuristic upside at {:.0}% optimism",
+                        state.config.upside_optimism * 100.
+                    ),
+                    ValueProjection::Source(source) =>
+                        format!("source {source}; missing forecasts remain unknown"),
+                }
+            ));
+        }
         if !matches!(self, Self::Recent) {
-            if context.prepared.season_total_context && !matches!(self, Self::Projected) {
+            if context.value_prepared().season_total_context && !matches!(self, Self::Projected) {
                 explanation.push_str(" Season-total starter proxy; season evidence is never divided into weekly forecasts.");
             }
             if if matches!(self, Self::Projected) {
@@ -930,7 +1029,7 @@ impl Strategy for Baseline {
                     .get(player)
                     .is_some_and(|fields| !fields.is_empty())
             } else {
-                !context.prepared.estimates.is_empty()
+                !context.value_prepared().estimates.is_empty()
             } {
                 explanation.push_str(
                     " Partial estimate; omitted stat categories are listed with the result.",
@@ -1034,6 +1133,9 @@ pub struct DraftRow {
     pub pick: Option<u32>,
     pub projected_points: Option<f64>,
     pub projected_covered_weeks: Option<usize>,
+    pub upside_points: Option<f64>,
+    pub reference_upside_points: Option<f64>,
+    pub value_projected_points: Option<f64>,
     pub recent_points: Option<f64>,
     pub last_season_points: Option<f64>,
     pub last_season_covered_weeks: usize,
@@ -1075,6 +1177,9 @@ pub struct ProjectionSource {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftBoard {
+    pub value_projection: ValueProjection,
+    pub upside_optimism: f64,
+    pub upside_basis: String,
     pub espn_rank_source: crate::rankings::EspnRankSource,
     pub vor_baselines: Vec<PositionalBaseline>,
     pub reference_vor_baselines: Vec<PositionalBaseline>,
@@ -1929,7 +2034,7 @@ pub fn draft_board_with_registry(
 ) -> Result<DraftBoard> {
     require_team(state, team)?;
     let definitions = registry.definitions();
-    let context = StrategyContext::new(state, team, query)?;
+    let context = StrategyContext::for_draft(state, team, query)?;
     let (projection_sources, mut source_projections) = projection_columns(state, query);
     let last_season = last_season_totals(state, query);
     let visible_projection_sources = projection_sources
@@ -1989,6 +2094,9 @@ pub fn draft_board_with_registry(
                 .find(|pick| pick.player_id == player.id)
                 .map(|pick| pick.pick),
             projected_points: context.prepared.projected_total(&player.id),
+            upside_points: context.prepared.upside_totals.get(&player.id).copied(),
+            reference_upside_points: None,
+            value_projected_points: context.value_prepared().projected_total(&player.id),
             projected_covered_weeks: context.prepared.projected_covered_weeks(&player.id),
             recent_points: context.prepared.recent_mean(&player.id),
             last_season_points: last_season.get(&player.id).map(|total| total.0),
@@ -2019,6 +2127,12 @@ pub fn draft_board_with_registry(
         }
     }
     let mut meta = metadata(state, query);
+    meta.lineup_basis = if context.value_prepared().season_total_context {
+        "season_total_proxy"
+    } else {
+        "weekly_lineups"
+    }
+    .into();
     meta.warnings.push("Roster gain measures projected starting points. It does not model future pick survival, championship probability, or bench injury insurance.".into());
     let missing = rows
         .iter()
@@ -2028,15 +2142,18 @@ pub fn draft_board_with_registry(
         meta.warnings.push(format!("{missing} players have no usable numeric projection; unknown production is not a zero-point forecast."));
     }
     Ok(DraftBoard {
+        value_projection: state.config.value_projection.clone(),
+        upside_optimism: state.config.upside_optimism,
+        upside_basis: "Heuristic scenario: selected-source mean + optimism × (highest selected-source total − mean). Zero optimism is consensus; one is the highest eligible forecast. One source gives no increase; no usable source remains unknown. Season totals take precedence over weekly sums per source. Season-view upside lineup gain uses these totals as a starter proxy, avoiding compounded weekly source highs. This is not an empirical probability or calibrated ceiling.".into(),
         espn_rank_source: context.rankings.source.clone(),
-        vor_baselines: context.prepared.baselines.values().cloned().collect(),
+        vor_baselines: context.value_prepared().baselines.values().cloned().collect(),
         reference_vor_baselines: Vec::new(),
         vona: context
             .vona
             .get_or_init(|| prepare_vona(&context))
             .context
             .clone(),
-        estimated_stats: context.prepared.estimates.iter().cloned().collect(),
+        estimated_stats: context.prepared.estimates.union(&context.value_prepared().estimates).cloned().collect(),
         reference_estimated_stats: Vec::new(),
         team_id: team.into(),
         strategies: definitions,
@@ -2065,10 +2182,20 @@ pub fn draft_board_comparison(
     }
     let mut reference = state.clone();
     reference.config.scoring = scoring.clone();
-    let context = StrategyContext::new(&reference, team, query)?;
+    let context = StrategyContext::for_draft(&reference, team, query)?;
     let last_season = last_season_totals(&reference, query);
-    board.reference_estimated_stats = context.prepared.estimates.iter().cloned().collect();
-    board.reference_vor_baselines = context.prepared.baselines.values().cloned().collect();
+    board.reference_estimated_stats = context
+        .prepared
+        .estimates
+        .union(&context.value_prepared().estimates)
+        .cloned()
+        .collect();
+    board.reference_vor_baselines = context
+        .value_prepared()
+        .baselines
+        .values()
+        .cloned()
+        .collect();
     let vona = context.vona.get_or_init(|| prepare_vona(&context));
     for row in &mut board.players {
         let next = vona.baselines.get(&row.player.position.to_uppercase());
@@ -2082,6 +2209,7 @@ pub fn draft_board_comparison(
             .map(|fields| fields.iter().cloned().collect())
             .unwrap_or_default();
         row.reference_projected_points = context.prepared.projected_total(&row.player.id);
+        row.reference_upside_points = context.prepared.upside_totals.get(&row.player.id).copied();
         row.reference_projected_covered_weeks =
             context.prepared.projected_covered_weeks(&row.player.id);
         row.last_season_reference_points = last_season.get(&row.player.id).map(|total| total.0);

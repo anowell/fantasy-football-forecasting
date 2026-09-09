@@ -55,6 +55,7 @@ for (const width of [1280, 390]) {
             owner: null,
             pick: null,
             projected_points: 370.6,
+            upside_points: 370.6,
             last_season_points: 305,
             last_season_covered_weeks: 17,
             recent_points: null,
@@ -115,9 +116,9 @@ for (const width of [1280, 390]) {
       /configured same-position baseline/,
     );
     await page.locator('.draft-columns > summary').click();
-    await expect(page.getByText(/Value over replacement:.*points above/)).toBeVisible();
+    await expect(page.getByText(/Value over replacement:.*above the configured/)).toBeVisible();
     await expect(
-      page.getByText(/With an empty starting slot, this can match Projected/),
+      page.getByText(/With an empty starting slot, this can match the chosen forecast/),
     ).toBeVisible();
   });
 }
@@ -349,7 +350,7 @@ test('new strategy metadata becomes sortable columns without UI-specific code', 
   await expect(page.locator('.draft-table tbody tr').first()).toContainText('Josh Allen');
 });
 
-test('selected projection columns control the average and preserve numeric sorting without symbols', async ({
+test('selected projection inputs control forecasts without provider columns and preserve numeric sorting', async ({
   page,
 }) => {
   const initial = fixture();
@@ -392,6 +393,16 @@ test('selected projection columns control the average and preserve numeric sorti
           owner: null,
           pick: null,
           projected_points: projectedValues()[index],
+          upside_points: (() => {
+            const average = projectedValues()[index];
+            if (average == null) return null;
+            const selected = h.snapshot.config.projection_columns ?? sources;
+            const values = sourceValues
+              .filter((_, i) => selected.includes(sources[i]))
+              .map((values) => values[index])
+              .filter((value): value is number => value != null);
+            return average + h.snapshot.config.upside_optimism * (Math.max(...values) - average);
+          })(),
           last_season_points: [305, 260, null, 320][index],
           last_season_covered_weeks: index === 2 ? 0 : 17,
           recent_points: null,
@@ -430,10 +441,9 @@ test('selected projection columns control the average and preserve numeric sorti
   await page.goto('/draft');
   const alpha = page.locator('th').getByRole('button', { name: /^provider-alpha/ });
   const beta = page.locator('th').getByRole('button', { name: /^provider-beta/ });
-  await expect(alpha).toBeVisible();
-  await expect(beta).toBeVisible();
+  await expect(alpha).toHaveCount(0);
+  await expect(beta).toHaveCount(0);
   expect(h.snapshot.config.projection_columns).toBeNull();
-  await expect(alpha).toHaveAttribute('title', /PPR/);
   const lastSeason = page.locator('th').getByRole('button', { name: /2025 points/ });
   await lastSeason.click();
   await expect(page.locator('.draft-table tbody tr').first()).toContainText('JaMarr Chase');
@@ -443,19 +453,16 @@ test('selected projection columns control the average and preserve numeric sorti
       .filter({ hasText: 'Kenneth Walker' })
       .locator('td[title*="2025"]'),
   ).toHaveText('—');
-  await alpha.click();
-  await expect(page.locator('.draft-table tbody tr').first()).toContainText('Drake Maye');
-  await beta.click();
+  const projected = page.locator('th').getByRole('button', { name: /^Projected/ });
+  await projected.click();
+  await expect(page.locator('.draft-table tbody tr').first()).toContainText('Josh Allen');
+  await projected.click();
+  await expect(page.locator('.draft-table tbody tr').first()).toContainText('Kenneth Walker');
+  await projected.click();
   await expect(page.locator('.draft-table tbody tr').first()).toContainText('Josh Allen');
   const allen = page.locator('.draft-table tbody tr').filter({ hasText: 'Josh Allen' });
-  await expect(allen.locator('.metric-primary').last()).toHaveText('25.0');
-  await expect(allen.locator('td[title^="provider-alpha:"]')).toHaveText('10.0');
-  await expect(allen.locator('td[title^="provider-alpha:"]')).toHaveAttribute(
-    'title',
-    /1\/2 weeks.*partial total/,
-  );
-  const walker = page.locator('.draft-table tbody tr').filter({ hasText: 'Kenneth Walker' });
-  await expect(walker.locator('td[title^="provider-alpha:"]')).toHaveText('—');
+  const projectedValue = allen.locator('td[title^="Selected source average"] .metric-primary');
+  await expect(projectedValue).toHaveText('25.0');
   await page.getByText('Columns', { exact: true }).click();
   await page
     .getByRole('group', { name: 'Projection sources', exact: true })
@@ -463,15 +470,17 @@ test('selected projection columns control the average and preserve numeric sorti
     .uncheck();
   await expect.poll(() => h.snapshot.config.projection_columns).toEqual(['provider-alpha']);
   await expect(beta).toHaveCount(0);
-  await expect(allen.locator('.metric-primary').last()).toHaveText('10.0');
+  await expect(projectedValue).toHaveText('10.0');
+  await expect(page.locator('.draft-table tbody tr').first()).toContainText('Drake Maye');
+  await expect(page.locator('.draft-table tbody tr').last()).toContainText('Kenneth Walker');
   const alphaCheckbox = page
     .getByRole('group', { name: 'Projection sources', exact: true })
     .getByRole('checkbox', { name: 'provider-alpha', exact: true });
   await alphaCheckbox.uncheck();
   await expect.poll(() => h.snapshot.config.projection_columns).toEqual([]);
-  await expect(allen.locator('.metric-primary').last()).toHaveText('—');
+  await expect(projectedValue).toHaveText('—');
   await alphaCheckbox.check();
-  await expect(allen.locator('.metric-primary').last()).toHaveText('10.0');
+  await expect(projectedValue).toHaveText('10.0');
   await page
     .getByRole('group', { name: 'Analysis', exact: true })
     .getByRole('checkbox', { name: 'Projected', exact: true })
@@ -479,7 +488,7 @@ test('selected projection columns control the average and preserve numeric sorti
   await expect.poll(() => h.snapshot.config.analysis_columns).toEqual([]);
   expect(h.snapshot.config.strategies).toEqual(['projected']);
   await page.reload();
-  await expect(alpha).toBeVisible();
+  await expect(alpha).toHaveCount(0);
   await expect(beta).toHaveCount(0);
   await expect(page.locator('th').getByRole('button', { name: /^Projected(?:\s|$)/ })).toHaveCount(
     0,
@@ -575,6 +584,8 @@ test('different scoring shows dimmed reference values while sorting by league po
           owner: null,
           pick: null,
           projected_points: [50, 60, 20, 10][index],
+          upside_points: [55, 65, 25, 15][index],
+          reference_upside_points: [110, 90, 40, 30][index],
           last_season_points: 150,
           last_season_covered_weeks: 17,
           last_season_reference_points: 200,
@@ -610,14 +621,21 @@ test('different scoring shows dimmed reference values while sorting by league po
   await page.goto('/draft');
   await expect(page.locator('.draft-table tbody tr').first()).toContainText('Drake Maye');
   const allen = page.locator('.draft-table tbody tr').filter({ hasText: 'Josh Allen' });
-  await expect(allen.locator('.metric-primary')).toHaveText(['150.0', '50.0', '50.0', '50.0']);
+  await expect(allen.locator('.metric-primary')).toHaveText([
+    '150.0',
+    '50.0',
+    '55.0',
+    '50.0',
+    '50.0',
+  ]);
   await expect(allen.locator('.metric-reference')).toHaveText([
     '200.0 PPR',
     '100.0 PPR',
+    '110.0 PPR',
     '100.0 PPR',
     '100.0 PPR',
   ]);
-  for (const metric of ['VOR', 'Lineup gain']) {
+  for (const metric of ['Upside', 'VOR', 'Lineup gain']) {
     await page.locator('th').getByRole('button', { name: metric, exact: true }).click();
     await expect(page.locator('.draft-table tbody tr').first()).toContainText('Drake Maye');
   }

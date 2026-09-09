@@ -1,11 +1,16 @@
 <script lang="ts">
   import { league } from './league';
-  import { espnRankFormatLabels } from './strategyDisplay';
+  import { espnRankFormatLabels, projectionSourceLabel } from './strategyDisplay';
   import { number } from './search';
   import type { LeagueConfig, LeagueState } from './types';
   import type { DraftBoard } from './analysis';
 
-  let { snapshot, board }: { snapshot: LeagueState; board: DraftBoard | null } = $props();
+  let {
+    snapshot,
+    board,
+    sources,
+  }: { snapshot: LeagueState; board: DraftBoard | null; sources: { source: string }[] } = $props();
+  const projection = $derived(snapshot.config.value_projection ?? 'average');
   let error = $state('');
   const positions = ['QB', 'RB', 'WR', 'TE', 'K', 'DST'];
   function configure(change: Partial<LeagueConfig>) {
@@ -30,6 +35,30 @@
 
 <fieldset class="draft-value-controls">
   <legend>Value-based drafting</legend>
+  <label for="value-projection">Projection basis</label>
+  <select
+    id="value-projection"
+    value={typeof projection === 'object' ? `source:${projection.source}` : projection}
+    onchange={(event) => {
+      const value = event.currentTarget.value;
+      configure({
+        value_projection: value.startsWith('source:')
+          ? { source: value.slice(7) }
+          : (value as 'average' | 'upside'),
+      });
+    }}
+  >
+    <option value="average">Average of selected sources</option>
+    <option value="upside">Upside</option>
+    {#each sources as source}
+      <option value={`source:${source.source}`}>{projectionSourceLabel(source.source)}</option>
+    {/each}
+  </select>
+  <p>
+    VOR, VONA and Lineup gain use this forecast basis. Projected stays the selected-source average.
+    Individual sources work regardless of the source selection above. Missing forecasts remain
+    unavailable.
+  </p>
   <label for="vor-baseline">VOR baseline</label>
   <select
     id="vor-baseline"

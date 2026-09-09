@@ -320,6 +320,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upside_configuration_is_durable_and_board_sort_is_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("league.json");
+        let db = fff::demo::sized_database(4, 24);
+        let mut config = serde_json::to_value(&db.state.config).unwrap();
+        fff::store::Store::new(&path).initialize(db).unwrap();
+        config["upside_optimism"] = json!(1.0);
+        config["value_projection"] = json!("upside");
+        config["show_upside"] = json!(true);
+        let app = router(&path);
+        let (status, _) = json_response(
+            app.clone(),
+            "POST",
+            "/api/commands",
+            json!({
+                "id":"configure-upside","effective_at":fff::now(),"source":"http-test",
+                "action":{"action":"configure","config":config}
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, board) = json_response(
+            app,
+            "GET",
+            "/api/analysis/board?team=brc&week=1&sort=upside_points",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(board["value_projection"], "upside");
+        let points: Vec<_> = board["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["upside_points"].as_f64())
+            .collect();
+        assert!(!points.is_empty());
+        assert!(points.windows(2).all(|pair| pair[0] >= pair[1]));
+        let (_, reopened) = json_response(router(&path), "GET", "/api/snapshot", Value::Null).await;
+        assert_eq!(reopened["config"]["upside_optimism"], 1.0);
+        assert_eq!(reopened["config"]["value_projection"], "upside");
+        config["upside_optimism"] = json!(1.1);
+        let (status, _) = json_response(
+            router(&path),
+            "POST",
+            "/api/commands",
+            json!({
+                "id":"invalid-upside","effective_at":fff::now(),"source":"http-test",
+                "action":{"action":"configure","config":config}
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (_, unchanged) =
+            json_response(router(&path), "GET", "/api/snapshot", Value::Null).await;
+        assert_eq!(unchanged["revision"], reopened["revision"]);
+    }
+
+    #[tokio::test]
     async fn rankings_sort_and_compact_import_preserve_full_provenance() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("league.json");

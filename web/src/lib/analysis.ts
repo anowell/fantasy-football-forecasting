@@ -1,4 +1,11 @@
-import type { EspnRankFormat, Player, Strategy, Transfer, VonaModel } from './types';
+import type {
+  EspnRankFormat,
+  Player,
+  Strategy,
+  Transfer,
+  ValueProjection,
+  VonaModel,
+} from './types';
 export interface AnalysisMeta {
   lineup_basis: 'season_total_proxy' | 'weekly_lineups';
   selected_projection_sources: string[] | null;
@@ -65,6 +72,9 @@ export interface VonaContext {
   warnings: string[];
 }
 export interface DraftBoard {
+  value_projection: ValueProjection;
+  upside_optimism: number;
+  upside_basis: string;
   espn_rank_source: {
     source: string;
     source_url: string;
@@ -112,6 +122,9 @@ export interface DraftBoard {
     owner: string | null;
     pick: number | null;
     projected_points: number | null;
+    upside_points: number | null;
+    reference_upside_points: number | null;
+    value_projected_points: number | null;
     recent_points: number | null;
     last_season_points: number | null;
     last_season_covered_weeks: number;

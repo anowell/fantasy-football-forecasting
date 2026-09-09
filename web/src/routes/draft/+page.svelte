@@ -5,6 +5,8 @@
     strategyLabel,
     strategyDescription,
     espnRankFormatLabels,
+    upsideDescription,
+    valueProjectionLabel,
   } from '$lib/strategyDisplay';
   import { scoringLabel } from '$lib/scoring';
   import { league, nextPick } from '$lib/league';
@@ -57,6 +59,8 @@
       vona: config.vona_model ?? 'roster_marginal',
       espnRankFormat: config.espn_rank_format ?? 'ppr',
       sources: config.projection_columns == null ? null : [...config.projection_columns].sort(),
+      upsideOptimism: config.upside_optimism ?? 0.5,
+      valueProjection: config.value_projection ?? 'average',
       scoring: Object.entries(config.scoring).sort(([a], [b]) => a.localeCompare(b)),
       team: config.my_team ?? config.teams[0]?.id ?? '',
       starters: config.starters,
@@ -69,6 +73,7 @@
   const reference = $derived(matchingCalculation ? board?.reference_scoring : null);
   const turn = $derived(nextPick(snapshot));
   const scoring = $derived(scoringLabel(snapshot.config.scoring));
+  const valueBasis = $derived(valueProjectionLabel(snapshot.config.value_projection ?? 'average'));
   const showEspnRank = $derived(
     (snapshot.config.analysis_columns ?? snapshot.config.strategies).includes('espn_rank'),
   );
@@ -89,12 +94,13 @@
   function referenceValue(player: string, strategy: string) {
     if (!reference) return null;
     const row = rowsById.get(player);
+    if (strategy === 'upside') return row?.reference_upside_points ?? null;
     return row?.reference_scores?.find((score) => score.strategy === strategy)?.value ?? null;
   }
   function estimatedStats(player: string, strategy: string, isReference = false) {
     const row = rowsById.get(player);
     return (
-      (strategy === 'projected'
+      (strategy === 'projected' || strategy === 'upside'
         ? isReference
           ? row?.reference_projected_estimated_stats
           : row?.projected_estimated_stats
@@ -109,17 +115,20 @@
       : '';
   }
   function referenceTitle(player: string, strategy?: string) {
-    const explanation = strategy
-      ? rowsById.get(player)?.reference_scores?.find((score) => score.strategy === strategy)
-          ?.explanation
-      : 'Previous-season actual points under the reference rules.';
+    const explanation =
+      strategy === 'upside'
+        ? upsideDescription
+        : strategy
+          ? rowsById.get(player)?.reference_scores?.find((score) => score.strategy === strategy)
+              ?.explanation
+          : 'Previous-season actual points under the reference rules.';
     const row = rowsById.get(player);
     const weeks = !strategy
       ? row?.last_season_reference_covered_weeks
       : strategy === 'projected'
         ? row?.reference_projected_covered_weeks
         : undefined;
-    return `${reference?.label} reference. ${reference?.basis}. ${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable evidence.`}${strategy ? estimateTitle(estimatedStats(player, strategy, true)) + baselineTitle(player, strategy, true) : ''}`;
+    return `${reference?.label} reference. ${reference?.basis}. ${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable evidence.`}${strategy ? estimateTitle(estimatedStats(player, strategy, true)) + baselineTitle(player, strategy, true) + valueBasisTitle(strategy) : ''}`;
   }
   function lastSeasonTitle(player: string) {
     if (!matchingCalculation) return `${lastSeason}: updating for current league rules`;
@@ -137,39 +146,24 @@
           : ($league.strategies.find((s) => s.id === sort)?.higher_is_better ?? true);
     }
   });
-  const columns = $derived(
-    (board?.strategies ?? $league.strategies).filter((s) =>
+  const columns = $derived.by(() => {
+    const selected = (board?.strategies ?? $league.strategies).filter((s) =>
       (snapshot.config.analysis_columns ?? snapshot.config.strategies).includes(s.id),
-    ),
-  );
+    );
+    if (snapshot.config.show_upside ?? true)
+      selected.splice(selected.findIndex((column) => column.id === 'projected') + 1, 0, {
+        id: 'upside',
+        label: 'Upside',
+        unit: 'points',
+        version: '1',
+        higher_is_better: true,
+      });
+    return selected;
+  });
   const projectionSources = $derived(board?.projection_sources ?? []);
   const selectedSourceNames = $derived(
     snapshot.config.projection_columns ?? projectionSources.map((source) => source.source),
   );
-  const sourceColumns = $derived(
-    projectionSources.filter(
-      (entry) =>
-        snapshot.config.projection_columns == null ||
-        snapshot.config.projection_columns.includes(entry.source),
-    ),
-  );
-  const sourceRows = $derived(
-    new Map(
-      board?.players.map((row) => [
-        row.player.id,
-        new Map(row.source_projections?.map((value) => [value.source, value]) ?? []),
-      ]) ?? [],
-    ),
-  );
-  function sourceValue(player: string, source: string) {
-    return matchingCalculation ? sourceRows.get(player)?.get(source) : undefined;
-  }
-  function sourceTitle(player: string, source: string) {
-    if (!matchingCalculation) return `${source}: updating for current league revision`;
-    const value = sourceValue(player, source);
-    if (!value || value.points === null) return `${source}: no eligible projection`;
-    return `${source}: ${scoring} league points; ${projectionSources.find((entry) => entry.source === source)?.scoring_basis ?? 'league-scored evidence'}; ${value.horizon === 'season_total' ? 'Full-season forecast' : `${value.covered_weeks}/${value.expected_weeks} weeks`}; known ${new Date(value.latest_known_at * 1000).toISOString()}${value.covered_weeks != null && value.expected_weeks != null && value.covered_weeks < value.expected_weeks ? '; partial total' : ''}${estimateTitle(value.estimated_stats)}`;
-  }
   $effect(() => {
     if (!board) return;
     if (sort === 'espn_rank') {
@@ -177,12 +171,6 @@
       return;
     }
     if (
-      sort.startsWith('source:') &&
-      !sourceColumns.some((entry) => `source:${entry.source}` === sort)
-    )
-      sort = columns[0]?.id ?? 'name';
-    else if (
-      !sort.startsWith('source:') &&
       !['name', 'position', 'nfl_team', 'bye_week', 'last_season_points'].includes(sort) &&
       !columns.some((entry) => entry.id === sort)
     )
@@ -212,14 +200,24 @@
     return '';
   }
   function metricTitle(player: string, strategy: string) {
+    if (!matchingCalculation) return 'Updating for current projection settings';
+    if (strategy === 'upside')
+      return `Upside · ${Math.round((snapshot.config.upside_optimism ?? 0.5) * 100)}% optimism. ${board?.upside_basis ?? upsideDescription}${estimateTitle(estimatedStats(player, strategy))}`;
     const explanation = scores
       .get(player)
       ?.find((score) => score.strategy === strategy)?.explanation;
     const weeks =
       strategy === 'projected' ? rowsById.get(player)?.projected_covered_weeks : undefined;
-    return `${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable forecasts.`}${estimateTitle(estimatedStats(player, strategy))}${baselineTitle(player, strategy)}`;
+    return `${explanation ?? 'No eligible evidence.'}${weeks == null ? '' : ` ${weeks} weeks with scoreable forecasts.`}${estimateTitle(estimatedStats(player, strategy))}${baselineTitle(player, strategy)}${valueBasisTitle(strategy)}`;
+  }
+  function valueBasisTitle(strategy: string) {
+    return ['vor', 'vona', 'roster_marginal'].includes(strategy)
+      ? ` Projection basis: ${valueBasis}.`
+      : '';
   }
   function value(player: string, strategy: string) {
+    if (strategy === 'upside')
+      return matchingCalculation ? (rowsById.get(player)?.upside_points ?? null) : null;
     return matchingCalculation
       ? (scores.get(player)?.find((s) => s.strategy === strategy)?.value ?? null)
       : null;
@@ -244,7 +242,6 @@
         if (
           sort === 'espn_rank' ||
           sort === 'last_season_points' ||
-          sort.startsWith('source:') ||
           columns.some((s) => s.id === sort)
         ) {
           const av =
@@ -252,17 +249,13 @@
                 ? rankValue(a.id)
                 : sort === 'last_season_points'
                   ? lastSeasonValue(a.id)
-                  : sort.startsWith('source:')
-                    ? (sourceValue(a.id, sort.slice(7))?.points ?? null)
-                    : value(a.id, sort),
+                  : value(a.id, sort),
             bv =
               sort === 'espn_rank'
                 ? rankValue(b.id)
                 : sort === 'last_season_points'
                   ? lastSeasonValue(b.id)
-                  : sort.startsWith('source:')
-                    ? (sourceValue(b.id, sort.slice(7))?.points ?? null)
-                    : value(b.id, sort);
+                  : value(b.id, sort);
           if (av === null) return bv === null ? 0 : 1;
           if (bv === null) return -1;
           return descending ? bv - av : av - bv;
@@ -293,7 +286,6 @@
       sort = column;
       descending =
         column === 'last_season_points' ||
-        column.startsWith('source:') ||
         (columns.find((s) => s.id === column)?.higher_is_better ?? false);
     }
   }
@@ -438,8 +430,9 @@
         <small
           >Average of selected sources: {selectedSourceNames.length
             ? selectedSourceNames.map(projectionSourceLabel).join(', ')
-            : 'none selected'} · <a href="/settings">{scoring} league points</a>. Main values apply
-          league rules to available stats.{' '}{#if reference}
+            : 'none selected'} · VBD projection basis: {valueBasis} ·
+          <a href="/settings">{scoring} league points</a>. Main values apply league rules to
+          available stats.{' '}{#if reference}
             Small {reference.label} figures use reference scoring rules; they are not necessarily provider-published
             totals.{/if} Metric definitions are in Columns.</small
         >
@@ -504,24 +497,17 @@
                   ></th
                 >{/if}{#each columns as column}<th class="num"
                   ><button
-                    title={`${column.label} · ${column.unit}. ${strategyDescription(column)}`}
+                    title={`${column.label} · ${column.unit}. ${strategyDescription(column)}${valueBasisTitle(column.id)}`}
                     onclick={() => sortBy(column.id)}
                     >{strategyLabel(column)}
                     {sort === column.id ? (descending ? '↓' : '↑') : ''}</button
-                  ></th
-                >{/each}{#each sourceColumns as column}<th class="num"
-                  ><button
-                    onclick={() => sortBy(`source:${column.source}`)}
-                    title={`${column.source} · ${scoring} league points. ${column.scoring_basis}`}
-                    >{projectionSourceLabel(column.source)}
-                    {sort === `source:${column.source}` ? (descending ? '↓' : '↑') : ''}</button
                   ></th
                 >{/each}<th>Assign to team</th></tr
             ></thead
           ><tbody
             >{#if start > 0}<tr aria-hidden="true"
                 ><td
-                  colspan={7 + columns.length + sourceColumns.length + Number(showEspnRank)}
+                  colspan={7 + columns.length + Number(showEspnRank)}
                   style={`height:${start * 64}px;padding:0`}
                 ></td></tr
               >{/if}{#each visible as player, index (player.id)}<tr style="height:64px"
@@ -551,12 +537,7 @@
                         >{number(referenceValue(player.id, column.id))}
                         {reference.label}</small
                       >{/if}</td
-                  >{/each}{#each sourceColumns as column}
-                  {@const projection = sourceValue(player.id, column.source)}
-                  <td class="num" title={sourceTitle(player.id, column.source)}
-                    >{number(projection?.points)}</td
-                  >
-                {/each}<td
+                  >{/each}<td
                   ><div class="assignments">
                     {#each snapshot.config.teams as team}<button
                         class="team-button"
@@ -573,16 +554,14 @@
                   </div></td
                 ></tr
               >{:else}<tr
-                ><td
-                  colspan={7 + columns.length + sourceColumns.length + Number(showEspnRank)}
-                  class="empty"
+                ><td colspan={7 + columns.length + Number(showEspnRank)} class="empty"
                   >{Object.keys(snapshot.players).length
                     ? 'No matching players. Clear the search or change position.'
                     : 'Import a player pool and projections in Settings to start drafting.'}</td
                 ></tr
               >{/each}{#if players.length > start + 25}<tr aria-hidden="true"
                 ><td
-                  colspan={7 + columns.length + sourceColumns.length + Number(showEspnRank)}
+                  colspan={7 + columns.length + Number(showEspnRank)}
                   style={`height:${(players.length - start - 25) * 64}px;padding:0`}
                 ></td></tr
               >{/if}</tbody
@@ -595,7 +574,9 @@
       >{#if analysisError}<p>{analysisError}</p>{:else if board}<Evidence
           meta={board.meta}
           revision={snapshot.revision}
-        />{#each columns as column}<p>
+        />{#if snapshot.config.show_upside ?? true}<p>
+            <strong>Upside</strong> · {board.upside_basis ?? upsideDescription}
+          </p>{/if}{#each columns.filter((column) => column.id !== 'upside') as column}<p>
             <strong>{column.label}</strong> · {column.unit} · version {column.version}
           </p>{/each}{:else}<p>Prepared rankings will appear when evidence is available.</p>{/if}
     </details>
