@@ -1,6 +1,6 @@
 <script lang="ts">
   import { league } from './league';
-  import { strategyDescription, strategyLabel } from './strategyDisplay';
+  import { projectionSourceLabel, strategyDescription, strategyLabel } from './strategyDisplay';
   import type { LeagueState, Strategy } from './types';
   let {
     snapshot,
@@ -48,14 +48,14 @@
       <p>Optional comparison columns. The projection source selector controls the analysis.</p>
       {#each sources as source}
         <label
-          title={`${source.players} players · known ${new Date(source.latest_known_at * 1000).toISOString()} · ${source.scoring_basis}`}
+          title={`${source.source} · ${source.players} players · known ${new Date(source.latest_known_at * 1000).toISOString()} · ${source.scoring_basis}`}
         >
           <input
             type="checkbox"
             checked={sourceVisible(source.source)}
             onchange={(event) => toggleSource(source.source, event.currentTarget.checked)}
           />
-          <span>{source.source}</span>
+          <span>{projectionSourceLabel(source.source)}</span>
         </label>
       {:else}
         <p>

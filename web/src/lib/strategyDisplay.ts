@@ -1,5 +1,16 @@
 import type { Strategy } from './types';
 
+export function projectionSourceLabel(source: string): string {
+  switch (source) {
+    case 'ESPN weekly projections':
+      return 'ESPN';
+    case 'Sleeper / RotoWire projections':
+      return 'RotoWire';
+    default:
+      return source;
+  }
+}
+
 const labels: Record<string, string> = {
   projected: 'Projected',
   vor: 'VOR',

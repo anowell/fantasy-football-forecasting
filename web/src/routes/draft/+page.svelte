@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { strategyLabel, strategyDescription } from '$lib/strategyDisplay';
+  import { projectionSourceLabel, strategyLabel, strategyDescription } from '$lib/strategyDisplay';
   import { scoringLabel } from '$lib/scoring';
   import { league, nextPick } from '$lib/league';
   import { matches, number, queryString } from '$lib/search';
@@ -476,7 +476,7 @@
                   ><button
                     onclick={() => sortBy(`source:${column.source}`)}
                     title={`${column.source} · ${scoring} league points. ${column.scoring_basis}`}
-                    >{column.source}<small class="source-column-scoring">{scoring} points</small>
+                    >{projectionSourceLabel(column.source)}
                     {sort === `source:${column.source}` ? (descending ? '↓' : '↑') : ''}</button
                   ></th
                 >{/each}<th>Assign to team</th></tr
