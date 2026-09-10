@@ -86,7 +86,15 @@ enum Moves {
         #[arg(short, long)]
         team: Option<String>,
         #[arg(long)]
-        strategy: Option<String>,
+        limit: Option<usize>,
+        #[arg(long)]
+        through_week: Option<u8>,
+        #[arg(long, value_parser = ["week", "remaining"])]
+        horizon: Option<String>,
+        #[arg(long)]
+        optimism: Option<f64>,
+        #[arg(long)]
+        projection_source: Option<String>,
         #[command(flatten)]
         window: Window,
     },
@@ -95,6 +103,8 @@ enum Moves {
         team: Option<String>,
         #[arg(long)]
         strategy: Option<String>,
+        #[arg(long)]
+        limit: Option<usize>,
         #[command(flatten)]
         window: Window,
     },
@@ -236,26 +246,39 @@ fn run(args: &Args) -> fff::Result<()> {
         Command::Moves(moves) => match moves {
             Moves::Waivers {
                 team,
-                strategy,
+                limit,
+                through_week,
+                horizon,
+                optimism,
+                projection_source,
                 window,
+            } => {
+                params = window.params(&args.common);
+                params.team = team.clone();
+                params.limit = *limit;
+                params.through_week = *through_week;
+                params.horizon = horizon.as_deref().map(|value| {
+                    if value == "remaining" {
+                        fff::analysis::WaiverHorizon::Remaining
+                    } else {
+                        fff::analysis::WaiverHorizon::Week
+                    }
+                });
+                params.optimism = *optimism;
+                params.projection_source = projection_source.clone();
+                fff_cli::read_operation(&db, "waivers", &params)?
             }
-            | Moves::Trades {
+            Moves::Trades {
                 team,
                 strategy,
+                limit,
                 window,
             } => {
                 params = window.params(&args.common);
                 params.team = team.clone();
                 params.strategy = strategy.clone();
-                fff_cli::read_operation(
-                    &db,
-                    if matches!(moves, Moves::Waivers { .. }) {
-                        "waivers"
-                    } else {
-                        "trades"
-                    },
-                    &params,
-                )?
+                params.limit = *limit;
+                fff_cli::read_operation(&db, "trades", &params)?
             }
             Moves::Opponent { team, window } => {
                 params = window.params(&args.common);

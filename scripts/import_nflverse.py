@@ -10,6 +10,8 @@ import time
 import urllib.request
 
 BASE = "https://github.com/nflverse/nflverse-data/releases/download"
+SCHEDULE_URL = "https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv"
+TEAM_ALIASES = {"LAR": "LA", "JAC": "JAX", "WSH": "WAS"}
 POSITIONS = {"QB", "RB", "WR", "TE", "K"}
 LONG_BONUSES = ["passing_long_td_count", "rushing_long_td_count", "receiving_long_td_count"]
 
@@ -76,6 +78,33 @@ def defense_players(rows, latest_week):
             for team in teams]
 
 
+def schedule_byes(rows, season):
+    games_per_team = 17 if season >= 2021 else 16
+    calendar = set(range(1, games_per_team + 2))
+    weeks = {}
+    for row in rows:
+        if str(row.get("season")) != str(season) or row.get("game_type") != "REG":
+            continue
+        week = int(row["week"])
+        if week not in calendar or row["home_team"] == row["away_team"]:
+            raise ValueError("Invalid regular-season schedule game")
+        for field in ("home_team", "away_team"):
+            team = TEAM_ALIASES.get(row[field], row[field])
+            played = weeks.setdefault(team, set())
+            if week in played:
+                raise ValueError(f"Duplicate schedule game for {team} in week {week}")
+            played.add(week)
+    if len(weeks) != 32 or any(len(played) != games_per_team for played in weeks.values()):
+        raise ValueError(f"Incomplete {season} schedule; cannot determine bye weeks")
+    return {team: next(iter(calendar - played)) for team, played in weeks.items()}
+
+
+def apply_byes(players, byes):
+    for player in players:
+        team = TEAM_ALIASES.get(player["nfl_team"], player["nfl_team"])
+        player["bye_week"] = byes.get(team)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Prepare timestamped nflverse player/stat JSON for fff data import; retain hashed raw CSV snapshots.")
     parser.add_argument("--roster-year", type=int, required=True)
@@ -133,10 +162,13 @@ def main():
                              "status": {"ACT": "active", "RES": "reserve", "INA": "inactive"}.get(row["status"], row["status"] or "unknown")}
     defenses = defense_players(roster_rows, latest_week)
     players.update((player["id"], player) for player in defenses)
+    schedule, schedule_manifest = source(args.cache, f"schedule-{args.roster_year}", SCHEDULE_URL, args.offline)
+    apply_byes(players.values(), schedule_byes(schedule, args.roster_year))
+    manifests.append(schedule_manifest)
     output = {"players": sorted(players.values(), key=lambda player: player["id"]), "evidence": evidence}
     args.output.write_text(json.dumps(output, separators=(",", ":"), allow_nan=False) + "\n")
     args.output.with_suffix(".reference.json").write_text(json.dumps(references, separators=(",", ":")) + "\n")
-    report = {"schema_version": 1, "importer": "nflverse-weekly-v3", "sources": manifests, "players": len(players), "team_defenses": len(defenses), "evidence": len(evidence),
+    report = {"schema_version": 1, "importer": "nflverse-weekly-v4", "sources": manifests, "players": len(players), "team_defenses": len(defenses), "evidence": len(evidence),
               "output_sha256": hashlib.sha256(args.output.read_bytes()).hexdigest(), "elapsed_ms": (time.perf_counter() - started) * 1000,
               "notes": ["Actuals retrieved now are outcome labels, not evidence available at historical decision deadlines.",
                         "effective_at is conservatively retrieval time; this adapter does not reconstruct game finalization timestamps.",
@@ -144,6 +176,7 @@ def main():
                         "Current fantasy-player IDs retain historical actuals even when their historical position was FB or defense; latest roster metadata determines current eligibility.",
                         "Roster active status is not an injury clearance; import a timestamped update for injury evidence.",
                         "D/ST identities use unique NFL teams in the latest roster week; no team-defense points or evidence are fabricated.",
+                        "Bye weeks come from the complete regular-season schedule, never missing forecasts.",
                         "Long-TD bonus counts are unavailable; scoring becomes unavailable if those weights are enabled.",
                         "No numeric forecasts are fabricated from ranks or historical scores. Import your projection sources separately."]}
     args.output.with_suffix(".manifest.json").write_text(json.dumps(report, indent=2) + "\n")

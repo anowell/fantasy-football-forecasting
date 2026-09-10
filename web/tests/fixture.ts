@@ -2,6 +2,43 @@ import type { Page } from '@playwright/test';
 import { scoringPreset } from '../src/lib/scoring';
 import { optimistic } from '../src/lib/league';
 import type { LeagueState, CommandRequest } from '../src/lib/types';
+import type { WaiverReport } from '../src/lib/analysis';
+export function waiverReport(url: URL, revision = 0): WaiverReport {
+  const week = Number(url.searchParams.get('week') ?? 1);
+  const throughWeek = Number(url.searchParams.get('through_week') ?? 17);
+  const optimism = Number(url.searchParams.get('optimism') ?? 0);
+  const weekly = Array.from({ length: throughWeek - week + 1 }, (_, i) => ({
+    week: week + i,
+    gain: (i === 0 ? 2 : -0.5) + optimism,
+    mean_gain: i === 0 ? 2 : -0.5,
+  }));
+  return {
+    revision,
+    team_id: url.searchParams.get('team') ?? 'brc',
+    week,
+    through_week: throughWeek,
+    horizon: url.searchParams.get('horizon') === 'remaining' ? 'remaining' : 'week',
+    optimism,
+    warnings: [],
+    candidates: [
+      {
+        add: 'maye',
+        drop: 'allen',
+        this_week_gain: weekly[0].gain,
+        later_weeks_gain: weekly.slice(1).reduce((sum, w) => sum + w.gain, 0),
+        remaining_gain: weekly.reduce((sum, w) => sum + w.gain, 0),
+        mean_this_week_gain: weekly[0].mean_gain,
+        mean_later_weeks_gain: weekly.slice(1).reduce((sum, w) => sum + w.mean_gain, 0),
+        mean_remaining_gain: weekly.reduce((sum, w) => sum + w.mean_gain, 0),
+        known_later_weeks_gain: weekly.slice(1).reduce((sum, w) => sum + w.gain, 0),
+        known_remaining_gain: weekly.reduce((sum, w) => sum + w.gain, 0),
+        covered_weeks: weekly.length,
+        total_weeks: weekly.length,
+        weekly,
+      },
+    ],
+  };
+}
 export const players = [
   {
     id: 'allen',
@@ -117,6 +154,19 @@ export async function mock(page: Page, initial = fixture(), options: { compact?:
       path = url.pathname;
     if (path === '/api/snapshot') return route.fulfill({ json: responseSnapshot() });
     if (path === '/api/strategies') return route.fulfill({ json: strategies });
+    if (path === '/api/analysis/markets')
+      return route.fulfill({
+        json: {
+          season: 2026,
+          week: 1,
+          fetched_at: 1788652800,
+          provider_updated_at: null,
+          stale: false,
+          source_url: 'https://example.com/markets',
+          warnings: [],
+          games: [],
+        },
+      });
     if (path === '/api/events')
       return route.fulfill({
         json: commands.map((c, i) => ({ ...c, revision: i + 1, recorded_at: c.effective_at })),
@@ -190,18 +240,7 @@ export async function mock(page: Page, initial = fixture(), options: { compact?:
     }
     if (path === '/api/analysis/waivers')
       return route.fulfill({
-        json: [
-          {
-            strategy_gains: [{ strategy: 'projected', value: 2, explanation: 'Fixture' }],
-            team_id: 'brc',
-            add: 'maye',
-            drop: 'allen',
-            projected_gain: 2,
-            before_points: 20,
-            after_points: 22,
-            explanation: 'Improves feasible starters',
-          },
-        ],
+        json: waiverReport(url, snapshot.revision),
       });
     if (path === '/api/analysis/trade')
       return route.fulfill({

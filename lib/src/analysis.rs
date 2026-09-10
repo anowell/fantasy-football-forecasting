@@ -7,6 +7,9 @@ use crate::model::*;
 pub use crate::vbd::{PositionalBaseline, SimulatedTurn, VonaContext};
 use crate::{Error, Result};
 
+mod waivers;
+pub use waivers::*;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StrategyDefinition {
     pub id: String,
@@ -78,7 +81,7 @@ impl<'a> StrategyContext<'a> {
 }
 
 /// A query's evidence is reconciled once, outside per-candidate scoring.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct PreparedAnalysis {
     pub weeks: Vec<u8>,
     target_week: Option<u8>,

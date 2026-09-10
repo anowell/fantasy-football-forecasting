@@ -64,8 +64,19 @@ pub struct AnalysisParams {
     pub reference_scoring: Option<String>,
     pub sort: Option<String>,
     pub q: Option<String>,
+    pub limit: Option<usize>,
+    pub through_week: Option<u8>,
+    pub horizon: Option<fff::analysis::WaiverHorizon>,
+    pub optimism: Option<f64>,
 }
 impl AnalysisParams {
+    pub fn limit(&self) -> fff::Result<usize> {
+        let limit = self.limit.unwrap_or(30);
+        if !(1..=1000).contains(&limit) {
+            return Err(fff::Error::Invalid("limit must be in 1..=1000".into()));
+        }
+        Ok(limit)
+    }
     pub fn query(&self, state: &LeagueState) -> Query {
         Query {
             season: self.season.unwrap_or(state.config.season),
@@ -210,9 +221,10 @@ pub fn schema() -> Value {
             {"method":"GET","path":"/api/analysis/view","query":["season","week","as_of"]},
             {"method":"GET","path":"/api/analysis/board","query":["season","week","as_of","team","strategy","projection_source","sort","reference_scoring"]},
             {"method":"GET","path":"/api/analysis/team","query":["season","week","as_of","team"]},
+            {"method":"GET","path":"/api/analysis/markets","query":["season","week"],"response":"Observed ESPN game markets: opening/latest totals, signed home spread, moneylines, implied game points, provider and fetch time. Five-minute cache, stale last-good data on failure; no projection adjustment or historical as_of support."},
             {"method":"GET","path":"/api/analysis/player","query":["season","week","as_of","player"]},
-            {"method":"GET","path":"/api/analysis/waivers","query":["season","week","as_of","team","strategy"]},
-            {"method":"GET","path":"/api/analysis/trades","query":["season","week","as_of","team","strategy"]},
+            {"method":"GET","path":"/api/analysis/waivers","query":["season","week","as_of","team","limit","through_week","horizon","optimism","projection_source"]},
+            {"method":"GET","path":"/api/analysis/trades","query":["season","week","as_of","team","strategy","limit"]},
             {"method":"GET","path":"/api/analysis/opponent","query":["season","week","as_of","team"]},
             {"method":"POST","path":"/api/analysis/trade","body":{"team":"string","transfers":[{"player":"id","from":"team","to":"team"}],"query":{"season":2026,"week":1,"as_of":0}}},
             {"method":"POST","path":"/api/analysis/replay","body":{"team":"string","queries":[]}},
@@ -389,20 +401,20 @@ pub fn read_operation(
             let id = fff::engine::resolve_player(&state, identity)?;
             serde_json::to_value(fff::analysis::player_analysis(&state, &id, &query)?)?
         }
-        "waivers" => {
-            let strategy = params
-                .strategy
-                .as_deref()
-                .or_else(|| state.config.strategies.first().map(String::as_str))
-                .unwrap_or("projected");
-            serde_json::to_value(fff::analysis::waiver_candidates_with_strategy(
-                &state,
-                params.team(&state)?,
-                &query,
-                strategy,
-                30,
-            )?)?
-        }
+        "waivers" => serde_json::to_value(fff::analysis::waiver_outlook(
+            &state,
+            params.team(&state)?,
+            &query,
+            &fff::analysis::WaiverOptions {
+                through_week: params
+                    .through_week
+                    .unwrap_or(17.max(query.week.unwrap_or(1))),
+                horizon: params.horizon.unwrap_or_default(),
+                optimism: params.optimism.unwrap_or(0.),
+                limit: params.limit()?,
+                projection_source: params.projection_source.clone(),
+            },
+        )?)?,
         "trades" => {
             let strategy = params
                 .strategy
@@ -414,7 +426,7 @@ pub fn read_operation(
                 params.team(&state)?,
                 &query,
                 strategy,
-                30,
+                params.limit()?,
             )?)?
         }
         "opponent" => serde_json::to_value(fff::analysis::opponent_profile(
@@ -463,6 +475,37 @@ pub fn replay_operation(db: &Database, team: &str, queries: &[Query]) -> fff::Re
 }
 
 fn human_analysis(value: &Value) -> bool {
+    if let Some(candidates) = value.get("candidates").and_then(Value::as_array) {
+        println!(
+            "Waivers · week {} through {} · ranking {} · optimism {}",
+            scalar(&value["week"]),
+            scalar(&value["through_week"]),
+            scalar(&value["horizon"]),
+            scalar(&value["optimism"])
+        );
+        println!("Add / drop                         This week     Later weeks     Remaining     Coverage");
+        for candidate in candidates {
+            println!(
+                "{} / {}     {}     {}     {}     {}/{}",
+                scalar(&candidate["add"]),
+                scalar(&candidate["drop"]),
+                scalar(&candidate["this_week_gain"]),
+                scalar(&candidate["later_weeks_gain"]),
+                scalar(&candidate["remaining_gain"]),
+                scalar(&candidate["covered_weeks"]),
+                scalar(&candidate["total_weeks"])
+            );
+        }
+        if candidates.is_empty() {
+            println!("No positive lineup gains found in the covered weeks.");
+        }
+        if let Some(warnings) = value["warnings"].as_array() {
+            for warning in warnings {
+                println!("{}", scalar(warning));
+            }
+        }
+        return true;
+    }
     if let Some(sources) = value.get("sources").and_then(Value::as_array) {
         println!(
             "Imported sources · cutoff {} · revision {}",

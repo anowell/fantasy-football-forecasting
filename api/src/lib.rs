@@ -14,6 +14,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+pub mod markets;
+
 #[derive(Clone)]
 struct App {
     path: PathBuf,
@@ -34,6 +36,7 @@ pub fn router(path: impl Into<PathBuf>) -> Router {
         .route("/api/analysis/team", get(team))
         .route("/api/analysis/player", get(player))
         .route("/api/analysis/waivers", get(waivers))
+        .route("/api/analysis/markets", get(markets::get_markets))
         .route("/api/analysis/trades", get(trades))
         .route("/api/analysis/opponent", get(opponent))
         .route("/api/analysis/trade", post(trade))
@@ -279,6 +282,63 @@ mod tests {
         let status = response.status();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn waiver_outlook_accepts_limits_and_rejects_invalid_controls() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("league.json");
+        fff::store::Store::new(&path)
+            .initialize(fff::demo::sized_database(4, 24))
+            .unwrap();
+        let app = router(&path);
+        let (status, report) = json_response(app.clone(), "GET", "/api/analysis/waivers?team=brc&week=1&through_week=2&limit=1&horizon=remaining&optimism=0.5", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(report["candidates"].as_array().unwrap().len(), 1);
+        assert_eq!(report["horizon"], "remaining");
+        assert_eq!(report["optimism"], 0.5);
+        assert_eq!(
+            report["candidates"][0]["weekly"].as_array().unwrap().len(),
+            2
+        );
+        let (status, trades) = json_response(
+            app.clone(),
+            "GET",
+            "/api/analysis/trades?team=brc&week=1&limit=1",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(trades.as_array().unwrap().len() <= 1);
+        for query in [
+            "limit=0",
+            "limit=1001",
+            "limit=-1",
+            "optimism=1.1",
+            "optimism=-0.1",
+            "optimism=NaN",
+            "week=2&through_week=1",
+            "week=0",
+            "horizon=invalid",
+            "unexpected=true",
+        ] {
+            let (status, _) = json_response(
+                app.clone(),
+                "GET",
+                &format!("/api/analysis/waivers?team=brc&{query}"),
+                Value::Null,
+            )
+            .await;
+            assert!(status.is_client_error(), "{query}: {status}");
+        }
+        let (status, _) = json_response(
+            app,
+            "GET",
+            "/api/analysis/trades?team=brc&limit=0",
+            Value::Null,
+        )
+        .await;
+        assert!(status.is_client_error());
     }
 
     #[tokio::test]

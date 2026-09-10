@@ -5,6 +5,7 @@
   import type { TeamAnalysis, OpponentProfile, PlayerAnalysis } from '$lib/analysis';
   import PlayerName from '$lib/PlayerName.svelte';
   import Evidence from '$lib/Evidence.svelte';
+  import MarketContext from '$lib/MarketContext.svelte';
   let week = $state('1');
   let selected = $state('');
   let reports = $state<TeamAnalysis[]>([]);
@@ -145,6 +146,13 @@
         <small>Roster contribution</small>
       </div>{/each}
   </div>
+  {#if week}
+    <MarketContext
+      season={snapshot.config.season}
+      week={Number(week)}
+      rosterTeams={report.players.map((player) => player.player.nfl_team)}
+    />
+  {/if}
   <section class="panel">
     <div class="panel-head">
       <h2>{snapshot.config.teams.find((t) => t.id === team)?.name}</h2>

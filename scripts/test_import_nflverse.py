@@ -7,7 +7,52 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from import_nflverse import main, stat_line
+from import_nflverse import apply_byes, main, schedule_byes, stat_line
+
+
+def schedule_rows():
+    teams = ["BUF", "SEA", "SF"] + [f"T{i}" for i in range(3, 32)]
+    return [{"season": "2026", "game_type": "REG", "week": str(week),
+             "home_team": teams[i], "away_team": teams[i + 1]}
+            for week in range(1, 19) if week != 9 for i in range(0, 32, 2)]
+
+
+def cache_schedule(cache):
+    rows = schedule_rows()
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=list(rows[0]))
+    writer.writeheader()
+    writer.writerows(rows)
+    content = buffer.getvalue().encode()
+    (cache / "schedule.csv").write_bytes(content)
+    (cache / "schedule-2026.json").write_text(json.dumps({
+        "file": "schedule.csv", "sha256": hashlib.sha256(content).hexdigest(), "retrieved_at": 42}))
+
+
+class ScheduleNormalization(unittest.TestCase):
+    def test_missing_forecasts_do_not_determine_byes(self):
+        byes = schedule_byes(schedule_rows(), 2026)
+        players = [{"nfl_team": "BUF", "bye_week": None}, {"nfl_team": "", "bye_week": 4}]
+        apply_byes(players, byes)
+        self.assertEqual([p["bye_week"] for p in players], [9, None])
+
+    def test_incomplete_and_duplicate_schedules_fail(self):
+        rows = schedule_rows()
+        for invalid in [rows[:-1], rows + [rows[0]], []]:
+            with self.subTest(size=len(invalid)), self.assertRaises(ValueError):
+                schedule_byes(invalid, 2026)
+
+    def test_seasons_and_postseason_are_separate(self):
+        rows = schedule_rows()
+        rows += [dict(rows[0], season="2025"), dict(rows[0], game_type="POST")]
+        self.assertEqual(schedule_byes(rows, 2026)["BUF"], 9)
+        with self.assertRaises(ValueError):
+            schedule_byes(rows, 2027)
+
+    def test_aliases_apply_without_changing_player_identity(self):
+        players = [{"id": "rams", "nfl_team": "LAR", "bye_week": None}]
+        apply_byes(players, {"LA": 11})
+        self.assertEqual(players, [{"id": "rams", "nfl_team": "LAR", "bye_week": 11}])
 
 
 class StatNormalization(unittest.TestCase):
@@ -55,6 +100,7 @@ class RosterNormalization(unittest.TestCase):
         content = buffer.getvalue().encode()
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)
+            cache_schedule(cache)
             (cache / "rosters.csv").write_bytes(content)
             (cache / "rosters-2026.json").write_text(json.dumps({
                 "file": "rosters.csv", "sha256": hashlib.sha256(content).hexdigest(), "retrieved_at": 42}))
@@ -69,15 +115,16 @@ class RosterNormalization(unittest.TestCase):
             self.assertEqual(result["evidence"], [])
             self.assertEqual(players["nfl-dst-buf"], {
                 "id": "nfl-dst-buf", "name": "BUF Defense / Special Teams", "nfl_team": "BUF",
-                "position": "DST", "number": None, "bye_week": None, "status": "active"})
+                "position": "DST", "number": None, "bye_week": 9, "status": "active"})
             self.assertEqual(players["nfl-dst-sea"]["position"], "DST")
             manifest = json.loads(output.with_suffix(".manifest.json").read_text())
             self.assertEqual(manifest["team_defenses"], 2)
-            self.assertEqual(manifest["importer"], "nflverse-weekly-v3")
+            self.assertEqual(manifest["importer"], "nflverse-weekly-v4")
 
     def test_current_fantasy_identity_retains_actuals_from_a_different_historical_position(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)
+            cache_schedule(cache)
 
             def cached_csv(name, rows, retrieved_at):
                 buffer = io.StringIO()

@@ -154,15 +154,30 @@ export interface StrategyGain {
   value: number | null;
   explanation: string;
 }
-export interface WaiverEvaluation {
-  strategy_gains: StrategyGain[];
-  team_id: string;
+export interface WaiverCandidate {
   add: string;
   drop: string | null;
-  projected_gain: number;
-  before_points: number;
-  after_points: number;
-  explanation: string;
+  this_week_gain: number | null;
+  later_weeks_gain: number | null;
+  remaining_gain: number | null;
+  mean_this_week_gain: number | null;
+  mean_later_weeks_gain: number | null;
+  mean_remaining_gain: number | null;
+  known_later_weeks_gain: number;
+  known_remaining_gain: number;
+  covered_weeks: number;
+  total_weeks: number;
+  weekly: { week: number; gain: number | null; mean_gain: number | null }[];
+}
+export interface WaiverReport {
+  revision: number;
+  team_id: string;
+  week: number;
+  through_week: number;
+  horizon: 'week' | 'remaining';
+  optimism: number;
+  warnings: string[];
+  candidates: WaiverCandidate[];
 }
 export interface TradeEvaluation {
   transfers: Transfer[];
