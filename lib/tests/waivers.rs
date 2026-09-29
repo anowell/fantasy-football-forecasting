@@ -288,7 +288,7 @@ fn cached_addition_matches_full_flex_lineups_with_byes_and_negative_scores() {
 }
 
 #[test]
-fn includes_meaningful_same_position_drop_alongside_best_package_without_duplicates() {
+fn lists_each_player_once_and_keeps_alternative_drops_separate() {
     let mut state = fixture(&[
         ("starter", "RB", true, 20., 20.),
         ("bench", "RB", true, 10., 10.),
@@ -302,12 +302,14 @@ fn includes_meaningful_same_position_drop_alongside_best_package_without_duplica
     state.config.bench_slots = 1;
     state.players.get_mut("new_k").unwrap().bye_week = Some(1);
     let report = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Remaining)).unwrap();
-    assert_eq!(report.candidates.len(), 2);
+    assert_eq!(report.candidates.len(), 1);
+    assert_eq!(report.total_candidates, 1);
+    assert_eq!(report.alternatives.len(), 1);
     assert_eq!(report.candidates[0].drop.as_deref(), Some("bench"));
     assert_eq!(report.candidates[0].remaining_gain, Some(15.));
-    assert_eq!(report.candidates[1].drop.as_deref(), Some("old_k"));
-    assert_eq!(report.candidates[1].this_week_gain, Some(-10.));
-    assert_eq!(report.candidates[1].remaining_gain, Some(5.));
+    assert_eq!(report.alternatives[0].drop.as_deref(), Some("old_k"));
+    assert_eq!(report.alternatives[0].this_week_gain, Some(-10.));
+    assert_eq!(report.alternatives[0].remaining_gain, Some(5.));
     let limited = waiver_outlook(
         &state,
         "a",
@@ -489,4 +491,62 @@ fn recommendations_do_not_hide_unknown_immediate_cost_or_negative_selected_horiz
     let report = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Remaining)).unwrap();
     assert_eq!(report.candidates[0].remaining_gain, Some(-5.));
     assert!(report.recommendations.is_empty());
+}
+
+#[test]
+fn waiver_browsing_keeps_zero_and_unknown_gains_without_recommending_missing_data() {
+    let mut state = fixture(&[
+        ("starter", "RB", true, 20., 20.),
+        ("unpriced", "RB", true, 15., 15.),
+        ("strong", "RB", false, 24., 24.),
+        ("depth", "RB", false, 10., 10.),
+        ("weaker", "RB", false, 5., 5.),
+    ]);
+    state.config.bench_slots = 1;
+    state.evidence.retain(|e| e.player_id != "unpriced");
+    let report = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Week)).unwrap();
+    assert_eq!(report.total_candidates, 3);
+    assert_eq!(
+        report
+            .candidates
+            .iter()
+            .map(|c| c.add.as_str())
+            .collect::<Vec<_>>(),
+        vec!["strong", "depth", "weaker"]
+    );
+    let strong = &report.candidates[0];
+    assert_eq!(strong.this_week_gain, None);
+    assert_eq!(strong.weekly[0].conditional_gain, Some(4.));
+    assert_eq!(strong.weekly[0].missing_forecast_players, vec!["unpriced"]);
+    assert_eq!(strong.drop.as_deref(), Some("unpriced"));
+    assert_eq!(report.candidates[1].weekly[0].conditional_gain, Some(0.));
+    assert!(report.recommendations.is_empty());
+    let limited = waiver_outlook(
+        &state,
+        "a",
+        &query(),
+        &WaiverOptions {
+            limit: 1,
+            ..options(WaiverHorizon::Week)
+        },
+    )
+    .unwrap();
+    assert_eq!(limited.total_candidates, 3);
+    assert_eq!(limited.candidates.len(), 1);
+    assert!(limited.alternatives.iter().all(|c| c.add == "strong"));
+    state.evidence.push(Evidence {
+        player_id: "unpriced".into(),
+        points: Some(30.),
+        ..state.evidence[0].clone()
+    });
+    let actual = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Week)).unwrap();
+    assert_eq!(
+        actual
+            .candidates
+            .iter()
+            .find(|c| c.add == "strong")
+            .unwrap()
+            .this_week_gain,
+        Some(0.)
+    );
 }

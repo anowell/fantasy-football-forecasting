@@ -29,6 +29,8 @@
   let loading = $state(true);
   let loadedQuery = $state('');
   let expanded = $state<string | null>(null);
+  let limit = $state(30);
+  let dropSelections = $state<Record<string, string>>({});
   const snapshot = $derived($league.state!);
   const team = $derived(selected || snapshot.config.my_team || snapshot.config.teams[0]?.id || '');
   $effect(() => {
@@ -82,6 +84,7 @@
       horizon,
       optimism,
       position,
+      limit,
     ]),
   );
   const canRecord = $derived(
@@ -97,40 +100,50 @@
 
   $effect(() => {
     const currentQuery = query;
+    report = null;
+    expanded = null;
+    dropSelections = {};
+    error = '';
     if (resolvingWeek || (!manualWeek && weekError)) {
       loading = resolvingWeek;
       return;
     }
     const params = new URLSearchParams(queryString(snapshot.config.season, String(week), team));
-    params.set('limit', '30');
+    params.set('limit', String(limit));
     if (position) params.set('position', position);
     params.set('through_week', String(throughWeek));
     params.set('horizon', horizon);
     params.set('optimism', String(optimism));
     let live = true;
     loading = true;
-    const timer = setTimeout(() => {
-      league
-        .get<WaiverReport>(`/api/analysis/waivers?${params}`)
-        .then((result) => {
-          if (!live) return;
-          report = result;
-          loadedQuery = currentQuery;
-          error = '';
-        })
-        .catch((e) => {
-          if (live) error = e.message;
-        })
-        .finally(() => {
-          if (live) loading = false;
-        });
-    }, 180);
+    league
+      .get<WaiverReport>(`/api/analysis/waivers?${params}`)
+      .then((result) => {
+        if (!live) return;
+        report = result;
+        loadedQuery = currentQuery;
+        error = '';
+      })
+      .catch((e) => {
+        if (live) error = e.message;
+      })
+      .finally(() => {
+        if (live) loading = false;
+      });
     return () => {
       live = false;
-      clearTimeout(timer);
     };
   });
 
+  function choices(player: WaiverCandidate) {
+    return [
+      player,
+      ...(report?.alternatives ?? []).filter((alternative) => alternative.add === player.add),
+    ];
+  }
+  function missingNames(ids: string[]) {
+    return ids.map((id) => snapshot.players[id]?.name ?? id).join(', ');
+  }
   function tone(value: number | null) {
     return value == null ? 'muted' : value > 0 ? 'lime' : value < 0 ? 'amber' : '';
   }
@@ -207,7 +220,11 @@
 
 <div class="waiver-controls section-gap">
   <label
-    >Position<select aria-label="Waiver position" bind:value={position}>
+    >Position<select
+      aria-label="Waiver position"
+      bind:value={position}
+      onchange={() => (limit = 30)}
+    >
       <option value="">All positions</option>
       {#each ['QB', 'RB', 'WR', 'TE', 'K', 'DST'] as pos}<option value={pos}
           >{pos === 'DST' ? 'D/ST' : pos}</option
@@ -231,7 +248,9 @@
   </div>
 </div>
 <p class="muted" aria-live="polite">
-  {loading ? 'Updating opportunities…' : `${report?.candidates.length ?? 0} candidate packages`} · Gains
+  {loading
+    ? `Loading ${position || 'available'} players…`
+    : `${report?.candidates.length ?? 0} of ${report?.total_candidates ?? 0} available players`} · Gains
   are projected starting-lineup points. Zero lift means the move does not improve your starters; it does
   not mean the player scores zero.
 </p>
@@ -243,7 +262,7 @@
       .join(', ')}. Affected comparisons remain unknown.
   </p>{/if}
 {#if incomplete > 0}<p class="amber">
-    {incomplete} packages have missing weekly forecasts; covered subtotals exclude unknown weeks.
+    {incomplete} comparisons have missing weekly forecasts; covered subtotals exclude unknown weeks.
   </p>{/if}
 {#if report?.warnings.length}
   <details class="coverage-details">
@@ -266,7 +285,9 @@
     <table>
       <thead
         ><tr>
-          <th>Add</th><th>Drop</th><th class="num" title="Change to the optimized starting lineup"
+          <th>Player</th><th class="num">Projected</th><th>Recent points / usage</th><th
+            >Drop option</th
+          ><th class="num" title="Change to the optimized starting lineup"
             >Week {report?.week ?? week} lift</th
           >
           <th class="num"
@@ -278,8 +299,12 @@
         </tr></thead
       >
       <tbody>
-        {#each report?.candidates ?? [] as candidate}
-          {@const key = `${candidate.add}:${candidate.drop ?? ''}`}
+        {#each loadedQuery === query ? (report?.candidates ?? []) : [] as primary (primary.add)}
+          {@const packages = choices(primary)}
+          {@const candidate =
+            packages.find((option) => (option.drop ?? '') === dropSelections[primary.add]) ??
+            primary}
+          {@const key = candidate.add}
           {@const usesSkillDepth =
             ['K', 'DST'].includes(snapshot.players[candidate.add]?.position) &&
             candidate.drop &&
@@ -287,14 +312,6 @@
           <tr>
             <td
               ><PlayerName player={snapshot.players[candidate.add]} />
-              <div class="candidate-forecast">
-                <strong>{number(candidate.projected)} pts</strong>
-                <span class="muted">projected W{report?.week ?? week}</span>
-              </div>
-              <UsageHistory
-                observations={candidate.observations ?? []}
-                position={snapshot.players[candidate.add]?.position}
-              />
               <div class="baseline">
                 {waiverReasons[candidate.recommendation_reason] ??
                   candidate.recommendation_reason ??
@@ -321,8 +338,35 @@
                 onclick={() => (expanded = expanded === key ? null : key)}>Weekly impact</button
               >
             </td>
+            <td class="num"
+              ><strong>{number(candidate.projected)}</strong>
+              <div class="baseline muted">W{report?.week ?? week} points</div></td
+            >
             <td
-              >{candidate.drop ? snapshot.players[candidate.drop]?.name : 'Open roster spot'}
+              ><UsageHistory
+                observations={candidate.observations ?? []}
+                position={snapshot.players[candidate.add]?.position}
+              />
+              <div class="baseline muted">
+                {number(candidate.recent_average)} pts / observed game
+              </div></td
+            >
+            <td>
+              {#if packages.length > 1}
+                <select
+                  aria-label={`Drop option for ${snapshot.players[candidate.add]?.name}`}
+                  value={candidate.drop ?? ''}
+                  onchange={(event) => (dropSelections[primary.add] = event.currentTarget.value)}
+                >
+                  {#each packages as option}<option value={option.drop ?? ''}
+                      >{option.drop
+                        ? snapshot.players[option.drop]?.name
+                        : 'Open roster spot'}</option
+                    >{/each}
+                </select>
+              {:else}{candidate.drop
+                  ? snapshot.players[candidate.drop]?.name
+                  : 'Open roster spot'}{/if}
               {#if candidate.drop && coverWeek === (report?.week ?? week) && benchCover[candidate.drop]?.length}
                 <details class="baseline">
                   <summary>Bench cover at risk</summary>
@@ -338,7 +382,17 @@
               {/if}
             </td>
             <td class="num"
-              >{@render points(candidate.this_week_gain, candidate.mean_this_week_gain)}</td
+              >{@render points(candidate.this_week_gain, candidate.mean_this_week_gain)}
+              {#if candidate.this_week_gain === null}<div class="baseline amber">
+                  Exact lift unknown
+                </div>
+                {#if candidate.weekly[0]?.conditional_gain != null}<div class="conditional-lift">
+                    {gain(candidate.weekly[0].conditional_gain)} if {missingNames(
+                      candidate.weekly[0].missing_forecast_players,
+                    )}
+                    {candidate.weekly[0].missing_forecast_players.length === 1 ? 'sits' : 'sit'}
+                  </div>{/if}
+              {/if}</td
             >
             <td class="num"
               >{@render points(candidate.later_weeks_gain, candidate.mean_later_weeks_gain)}
@@ -367,7 +421,7 @@
           </tr>
           {#if expanded === key}
             <tr
-              ><td colspan="6" class="weekly-detail">
+              ><td colspan="8" class="weekly-detail">
                 {#if (candidate.this_week_gain ?? 0) > 0 && (candidate.later_weeks_gain ?? 0) < 0}<p
                     class="amber"
                   >
@@ -400,6 +454,13 @@
                             : 'Lineup unknown'}</small
                       >
                       <span>{@render points(impact.gain, impact.mean_gain)} lift</span>
+                      {#if impact.gain === null && impact.conditional_gain != null}<small
+                          class="conditional-lift"
+                          >{gain(impact.conditional_gain)} if {missingNames(
+                            impact.missing_forecast_players,
+                          )}
+                          {impact.missing_forecast_players.length === 1 ? 'sits' : 'sit'}</small
+                        >{/if}
                     </div>{/each}
                 </div>
                 <p class="muted">
@@ -414,16 +475,21 @@
             >
           {/if}
         {:else}<tr
-            ><td colspan="6" class="empty"
+            ><td colspan="8" class="empty"
               >{loading
                 ? 'Comparing available players…'
-                : 'No measured lineup or backup improvements for this position and time window.'}</td
+                : 'No available players have usable weekly forecasts for this position and time window.'}</td
             ></tr
           >{/each}
       </tbody>
     </table>
   </div>
 </section>
+{#if report && report.candidates.length < report.total_candidates && limit < 1000}<button
+    class="section-gap"
+    disabled={loading}
+    onclick={() => (limit = Math.min(1000, limit + 30))}>Show more players</button
+  >{/if}
 <p class="section-gap muted">
   Ownership reflects the latest roster sync; claim deadlines and player locks are not synced.
   Recording an acquisition updates this league tracker. Complete the claim in your fantasy service
@@ -431,9 +497,15 @@
 </p>
 
 <style>
-  .candidate-forecast {
-    margin: 8px 0;
-    font-size: 12px;
+  .conditional-lift {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: normal;
+    max-width: 170px;
+    margin-top: 5px;
+  }
+  td select {
+    max-width: 170px;
   }
   .coverage-details {
     margin-bottom: 16px;

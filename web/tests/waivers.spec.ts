@@ -27,10 +27,10 @@ test('waiver priorities compare the same package now and later without changing 
   await page.goto('/moves/waivers');
   const rows = page.locator('tbody > tr');
   await expect(rows.first()).toContainText('Drake Maye');
-  await expect(rows.first().locator('td').nth(2)).toHaveText('+2.0');
-  await expect(rows.first().locator('td').nth(3)).toHaveText('-8.0');
-  await expect(rows.first().locator('td').nth(2).locator('.lime')).toBeVisible();
-  await expect(rows.first().locator('td').nth(3).locator('.amber')).toBeVisible();
+  await expect(rows.first().locator('td').nth(4)).toHaveText('+2.0');
+  await expect(rows.first().locator('td').nth(5)).toHaveText('-8.0');
+  await expect(rows.first().locator('td').nth(4).locator('.lime')).toBeVisible();
+  await expect(rows.first().locator('td').nth(5).locator('.amber')).toBeVisible();
   await rows.first().getByRole('button', { name: 'Weekly impact' }).click();
   await expect(page.getByText('Helps now, costs later')).toBeVisible();
   await expect(page.getByLabel('Weekly lineup gains').locator('.week-cell')).toHaveCount(17);
@@ -69,11 +69,11 @@ test('provider optimism keeps consensus visible and missing weeks unknown', asyn
   await expect(page.getByRole('button', { name: 'Record acquisition' })).toBeEnabled();
   await page.getByLabel('Provider optimism').fill('0.5');
   const row = page.locator('tbody > tr').first();
-  await expect(row.locator('td').nth(2)).toContainText('+2.5');
-  await expect(row.locator('td').nth(2)).toContainText('+2.0 consensus');
-  await expect(row.locator('td').nth(3)).toContainText('—');
-  await expect(row.locator('td').nth(4)).toContainText('+2.5 covered subtotal');
-  await expect(row.locator('td').nth(4)).toContainText('1/17 weeks covered');
+  await expect(row.locator('td').nth(4)).toContainText('+2.5');
+  await expect(row.locator('td').nth(4)).toContainText('+2.0 consensus');
+  await expect(row.locator('td').nth(5)).toContainText('—');
+  await expect(row.locator('td').nth(6)).toContainText('+2.5 covered subtotal');
+  await expect(row.locator('td').nth(6)).toContainText('1/17 weeks covered');
   await page.getByText('Coverage and assumptions', { exact: true }).click();
   await expect(page.getByText('Weekly forecasts cover only 1 of 17 weeks.')).toBeVisible();
   await page.getByRole('button', { name: 'Weekly impact' }).click();
@@ -106,9 +106,9 @@ test('stale responses and failed refreshes cannot record an acquisition', async 
   const record = page.getByRole('button', { name: 'Record acquisition' });
   await expect(record).toBeEnabled();
   await page.getByLabel('Waiver priority').selectOption('remaining');
-  await expect(record).toBeDisabled();
+  await expect(record).toHaveCount(0);
   await expect.poll(() => delayed).toBe(true);
-  await expect(page.locator('tbody')).toContainText('Drake Maye');
+  await expect(page.locator('tbody')).not.toContainText('Drake Maye');
   await page.getByLabel('Waiver week').selectOption('2');
   await expect(record).toBeEnabled();
   const staleResponse = page.waitForResponse((response) => {
@@ -125,8 +125,8 @@ test('stale responses and failed refreshes cannot record an acquisition', async 
   await expect(page.locator('tbody')).not.toContainText('JaMarr Chase');
   await page.getByLabel('Waiver week').selectOption('3');
   await expect(page.getByRole('alert')).toBeVisible();
-  await expect(record).toBeDisabled();
-  await expect(page.locator('tbody')).toContainText('Drake Maye');
+  await expect(record).toHaveCount(0);
+  await expect(page.locator('tbody')).not.toContainText('Drake Maye');
   expect(h.commands).toEqual([]);
 });
 
@@ -187,7 +187,7 @@ test('position filtering preserves candidate points and usage when starting lift
   await expect.poll(() => queries.at(-1)?.searchParams.get('position')).toBe('QB');
   const row = page.locator('tbody > tr').first();
   await expect(row).toContainText('QB · NE');
-  await expect(row).toContainText('22.0 pts');
+  await expect(row.locator('td').nth(1)).toContainText('22.0');
   await expect(row.getByLabel('Recent points and usage')).toContainText('19.0');
   await row.getByRole('button', { name: 'Weekly impact' }).click();
   const week = page.getByLabel('Weekly lineup gains').locator('.week-cell').first();
@@ -228,4 +228,65 @@ test('failed automatic week lookup requires an explicit week before acquisition'
   await expect(page.getByRole('button', { name: 'Record acquisition' })).toHaveCount(0);
   await page.getByLabel('Waiver week').selectOption('4');
   await expect(page.getByRole('button', { name: 'Record acquisition' })).toBeEnabled();
+});
+
+test('position selection clears stale results and updates without another interaction', async ({
+  page,
+}) => {
+  await mock(page);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let requested = false;
+  await page.route('**/api/analysis/waivers?**', async (route) => {
+    const url = new URL(route.request().url());
+    const report = waiverReport(url);
+    if (url.searchParams.get('position') === 'RB') {
+      requested = true;
+      await pending;
+      report.candidates[0].add = 'walker';
+    }
+    await route.fulfill({ json: report });
+  });
+  await page.goto('/moves/waivers');
+  await expect(page.locator('tbody')).toContainText('Drake Maye');
+  await page.getByLabel('Waiver position').selectOption('RB');
+  await expect.poll(() => requested).toBe(true);
+  await expect(page.locator('tbody')).not.toContainText('Drake Maye');
+  await expect(page.locator('tbody')).toContainText('Comparing available players');
+  release();
+  await expect(page.locator('tbody')).toContainText('Kenneth Walker');
+});
+
+test('one player row switches drop packages and explains conditional lift', async ({ page }) => {
+  const h = await mock(page);
+  await page.route('**/api/analysis/waivers?**', async (route) => {
+    const report = waiverReport(new URL(route.request().url()));
+    const candidate = report.candidates[0];
+    candidate.add = 'walker';
+    candidate.this_week_gain = null;
+    candidate.weekly[0].gain = null;
+    candidate.weekly[0].conditional_gain = 4;
+    candidate.weekly[0].missing_forecast_players = ['chase'];
+    report.alternatives = [{ ...candidate, drop: 'chase', this_week_gain: -3 }];
+    await route.fulfill({ json: report });
+  });
+  await page.goto('/moves/waivers?position=RB');
+  await expect(page.locator('tbody > tr')).toHaveCount(1);
+  const row = page.locator('tbody > tr');
+  await expect(row).toContainText('+4.0 if JaMarr Chase sits');
+  await expect(row).toContainText('Exact lift unknown');
+  await page.getByLabel('Drop option for Kenneth Walker').selectOption('chase');
+  await expect(row.locator('td').nth(4)).toContainText('-3.0');
+  await expect(row).not.toContainText('Exact lift unknown');
+  await page.getByRole('button', { name: 'Record acquisition' }).click();
+  await expect.poll(() => h.commands.length).toBe(1);
+  expect(h.commands[0].action).toMatchObject({
+    action: 'batch',
+    actions: [
+      { action: 'drop', player: 'chase' },
+      { action: 'add', player: 'walker' },
+    ],
+  });
 });

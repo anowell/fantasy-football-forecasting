@@ -186,6 +186,8 @@ export interface WaiverCandidate {
   total_weeks: number;
   weekly: {
     week: number;
+    conditional_gain: number | null;
+    missing_forecast_players: string[];
     gain: number | null;
     mean_gain: number | null;
     projected: number | null;
@@ -193,6 +195,8 @@ export interface WaiverCandidate {
   }[];
 }
 export interface WaiverReport {
+  alternatives: WaiverCandidate[];
+  total_candidates: number;
   missing_forecast_players: string[];
   position: string | null;
   recommendations: WaiverCandidate[];
@@ -239,4 +243,5 @@ export const waiverReasons: Record<string, string> = {
   later_starter: 'Improves a later starting lineup',
   backup_upgrade: 'Strengthens backup coverage',
   no_lineup_gain: 'No starting-lineup improvement measured',
+  incomplete_forecasts: 'Exact lift unavailable: missing roster forecasts',
 };

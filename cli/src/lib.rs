@@ -266,7 +266,7 @@ pub fn schema() -> Value {
         "unavailable_stats":"List StatLine field names the provider cannot supply. Analysis rejects scoring that needs unavailable components; missing data is not zero.",
         "estimated_stats":"Explicit partial projection estimates may list known zero-valued raw-stat fields in estimated_stats. Their omitted contributions are treated as zero and disclosed when the current scoring weight is nonzero. Actuals and supplied-point rows cannot use this flag. unavailable_stats remains a hard scoring block. Board player projected_estimated_stats lists local omissions; board estimated_stats lists omissions affecting replacement and lineup comparisons. Reference scoring has separate omission arrays.",
         "projection_horizons":"Evidence.week=null explicitly means a full-season projection; numeric weeks 1–22 remain weekly and actuals require a numeric week. Season queries prefer each player's latest seasonal row per source, otherwise sum that source's available weekly rows; seasonal rows are never added to their weekly rows or divided into fabricated weeks. If selected evidence includes season totals, all candidate lineup gains use one season-total starter proxy, not a weekly simulation. Weekly queries and replay ignore season totals. SourceProjection.horizon identifies season_total or weekly; season coverage counts are null, not zero. SourceSummary.season_total_records counts seasonal rows separately from its numeric weeks array.",
-        "waiver_context":"position=QB|RB|WR|TE|K|DST filters candidates before limit. recommendations contains up to three distinct positions before candidate truncation, requires known nonnegative current gain and positive start/bye/backup lift without modeled cover loss. weekly.projected is the candidate forecast and weekly.starts its optimized role, both under selected optimism; gain is team starting-total change. backup_gain/loss are the best/worst additional lift if a named current starter is absent, beyond normal gain. Recent opportunities are carries+targets, not QB pass attempts. missing_forecast_players lists roster players preventing complete comparisons. No market boost is inferred.",
+        "waiver_context":"candidates has one row per available player with weekly forecasts, including zero/negative/unknown gain; alternatives holds other drop packages for displayed players; total_candidates is the unique count before limit. weekly.conditional_gain explicitly assumes weekly.missing_forecast_players sit and never qualifies a recommendation. position=QB|RB|WR|TE|K|DST filters candidates before limit. recommendations contains up to three distinct positions before candidate truncation, requires known nonnegative current gain and positive start/bye/backup lift without modeled cover loss. weekly.projected is the candidate forecast and weekly.starts its optimized role, both under selected optimism; gain is team starting-total change. backup_gain/loss are the best/worst additional lift if a named current starter is absent, beyond normal gain. Recent opportunities are carries+targets, not QB pass attempts. missing_forecast_players lists roster players preventing complete comparisons. No market boost is inferred.",
         "roster_contribution":"decisions.weekly_contributions separates forecast, optimized starts, marginal points lost if removed and named bye coverage. Unknown competing forecasts leave starts/contribution null. recorded_slot is a saved assignment, not a confirmed submission for the target week. Reserve players remain excluded.",
         "withdrawn":"Projection withdrawals have withdrawn=true and no points, stats, opportunity or stat annotations. Latest withdrawal suppresses older rows for that source/player/horizon; historical cutoffs still see the earlier forecast.",
         "source_summary":"fff data sources [--season YEAR] [--week WEEK] [--as-of UNIX]. known_at records evidence availability/import time; effective_at records projection issue/valid-from time or actual observation time. Both must be at or before the cutoff. Player counts are distinct; record counts include revisions. Timestamps do not imply a provider publication date.",
@@ -499,6 +499,11 @@ fn human_analysis(value: &Value) -> bool {
             scalar(&value["horizon"]),
             scalar(&value["optimism"])
         );
+        println!(
+            "{} of {} available players",
+            candidates.len(),
+            scalar(&value["total_candidates"])
+        );
         println!("Add / drop                         This week     Later weeks     Remaining     Coverage");
         for candidate in candidates {
             println!(
@@ -515,11 +520,29 @@ fn human_analysis(value: &Value) -> bool {
                 scalar(&candidate["projected"]), scalar(&candidate["recent_average"]), scalar(&candidate["recent_opportunities"]),
                 scalar(&candidate["recommendation_reason"]), scalar(&candidate["backup_gain"]), scalar(&candidate["backup_for"]),
                 scalar(&candidate["backup_loss"]), scalar(&candidate["backup_loss_for"]));
+            let current = &candidate["weekly"][0];
+            if candidate["this_week_gain"].is_null() && current["conditional_gain"].is_number() {
+                println!(
+                    "  Conditional lift {} if these unprojected players sit: {}",
+                    scalar(&current["conditional_gain"]),
+                    current["missing_forecast_players"]
+                );
+            }
+            if let Some(alternatives) = value["alternatives"].as_array() {
+                for alternative in alternatives
+                    .iter()
+                    .filter(|row| row["add"] == candidate["add"])
+                {
+                    println!(
+                        "  Alternative drop {}: weekly lift {}",
+                        scalar(&alternative["drop"]),
+                        scalar(&alternative["this_week_gain"])
+                    );
+                }
+            }
         }
         if candidates.is_empty() {
-            println!(
-                "No positive starting-lineup or backup improvements found in the covered weeks."
-            );
+            println!("No available players have usable weekly forecasts in the selected scope.");
         }
         if let Some(warnings) = value["warnings"].as_array() {
             for warning in warnings {

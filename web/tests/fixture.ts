@@ -9,6 +9,8 @@ export function waiverReport(url: URL, revision = 0): WaiverReport {
   const optimism = Number(url.searchParams.get('optimism') ?? 0);
   const weekly = Array.from({ length: throughWeek - week + 1 }, (_, i) => ({
     week: week + i,
+    conditional_gain: null,
+    missing_forecast_players: [],
     gain: (i === 0 ? 2 : -0.5) + optimism,
     mean_gain: i === 0 ? 2 : -0.5,
     projected: 22,
@@ -18,6 +20,8 @@ export function waiverReport(url: URL, revision = 0): WaiverReport {
     revision,
     position: url.searchParams.get('position'),
     recommendations: [],
+    alternatives: [],
+    total_candidates: 1,
     missing_forecast_players: [],
     team_id: url.searchParams.get('team') ?? 'brc',
     week,
