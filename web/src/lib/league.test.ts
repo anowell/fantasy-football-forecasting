@@ -10,6 +10,37 @@ import {
 } from './league';
 import { matches } from './search';
 import type { Action, CommandRequest, LeagueState } from './types';
+
+test('IR placement clears lineup slots, activation returns to bench, and trade preserves IR', () => {
+  let state = fixture();
+  state.rosters = [
+    {
+      player_id: 'p1',
+      team_id: 'a',
+      slot: 'qb',
+      reserve: false,
+      acquired_at: 1,
+      source: 'test',
+      draft_pick: null,
+    },
+  ];
+  const apply = (action: Action) => {
+    state = optimistic(state, {
+      id: 'reserve-test',
+      expected_revision: null,
+      effective_at: 2,
+      source: 'test',
+      reason: null,
+      action,
+    });
+  };
+  apply({ action: 'set_reserve', team: 'a', player: 'p1', reserve: true });
+  expect(state.rosters[0]).toMatchObject({ reserve: true, slot: null });
+  apply({ action: 'trade', transfers: [{ player: 'p1', from: 'a', to: 'b' }] });
+  expect(state.rosters[0]).toMatchObject({ reserve: true, slot: null, team_id: 'b' });
+  apply({ action: 'set_reserve', team: 'b', player: 'p1', reserve: false });
+  expect(state.rosters[0]).toMatchObject({ reserve: false, slot: null });
+});
 export function fixture(): LeagueState {
   return {
     revision: 0,
@@ -23,6 +54,7 @@ export function fixture(): LeagueState {
       my_team: 'a',
       starters: [{ id: 'qb', positions: ['QB'] }],
       bench_slots: 2,
+      reserve_slots: 0,
       scoring: { receptions: 1 },
       strategies: ['projected'],
       projection_columns: null,
@@ -248,6 +280,26 @@ test('search composes fuzzy name with position, team and shorthand', () => {
   expect(matches(p, 'BUF17')).toBe(true);
   expect(matches(p, 'allen wr')).toBe(false);
 });
+test('correcting a draft pick preserves current IR placement', () => {
+  let state = optimistic(fixture(), command());
+  state = optimistic(state, {
+    ...command(),
+    action: { action: 'set_reserve', team: 'a', player: 'p1', reserve: true },
+  });
+  state = optimistic(state, {
+    ...command(),
+    action: { action: 'correct_pick', pick: 2, team: 'b', player: 'p1' },
+  });
+  expect(state.rosters).toHaveLength(1);
+  expect(state.rosters[0]).toMatchObject({
+    player_id: 'p1',
+    team_id: 'b',
+    reserve: true,
+    slot: null,
+    draft_pick: 2,
+  });
+});
+
 test('draft history correction and removal preserve later acquisition and drop', () => {
   let s = optimistic(fixture(), command());
   s = optimistic(s, {
@@ -331,6 +383,7 @@ describe('draft history repair presentation', () => {
       team_id: 'c',
       slot: null,
       draft_pick: 6,
+      reserve: false,
       acquired_at: 1,
     });
     const restored = repair(inserted, { action: 'remove_draft_slot', pick: 4 });
@@ -354,6 +407,7 @@ describe('draft history repair presentation', () => {
     expect(deleted.rosters.find((entry) => entry.player_id === 'p5')).toMatchObject({
       team_id: 'd',
       draft_pick: 4,
+      reserve: false,
       slot: null,
     });
   });
@@ -388,6 +442,7 @@ describe('draft history repair presentation', () => {
     expect(state.rosters.find((entry) => entry.player_id === 'p6')).toMatchObject({
       team_id: 'a',
       draft_pick: 1,
+      reserve: false,
       slot: null,
     });
   });

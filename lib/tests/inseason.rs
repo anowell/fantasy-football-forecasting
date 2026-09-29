@@ -26,6 +26,7 @@ fn fixture() -> LeagueState {
             },
         );
         state.rosters.push(RosterEntry {
+            reserve: false,
             player_id: id.into(),
             team_id: "a".into(),
             slot: None,

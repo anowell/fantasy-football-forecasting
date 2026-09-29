@@ -61,7 +61,7 @@ pub fn replay_with_registry(
                 query.as_of
             )));
         }
-        let roster = analysis::roster_ids(&state, team);
+        let roster = analysis::active_roster_ids(&state, team);
         let context = StrategyContext::new(&state, team, query)?;
         let mut comparisons = Vec::new();
         for definition in &definitions {

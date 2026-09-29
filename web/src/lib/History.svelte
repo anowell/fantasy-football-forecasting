@@ -15,6 +15,8 @@
     if (a.action === 'insert_draft_slot') return `Insert slot before pick ${a.pick}`;
     if (a.action === 'remove_draft_slot') return `Remove slot ${a.pick}`;
     if (a.action === 'remove_pick') return `Remove player at pick ${a.pick}`;
+    if (a.action === 'set_reserve')
+      return `${a.reserve ? 'Move to IR' : 'Activate from IR'} · ${snapshot.players[a.player]?.name ?? a.player} → ${a.team}`;
     if ('player' in a)
       return `${a.action.replaceAll('_', ' ')} · ${snapshot.players[a.player]?.name ?? a.player}${'team' in a ? ` → ${a.team}` : ''}`;
     if (a.action === 'trade')

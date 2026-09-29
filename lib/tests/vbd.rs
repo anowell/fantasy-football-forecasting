@@ -82,6 +82,7 @@ fn pick(state: &mut LeagueState, index: u32, team: &str, player: &str) {
         player_id: player.into(),
     });
     state.rosters.push(RosterEntry {
+        reserve: false,
         team_id: team.into(),
         player_id: player.into(),
         slot: None,
@@ -276,6 +277,7 @@ fn vona_models_respect_roster_needs_caps_selected_sources_and_reference_scoring(
         add(&mut state, id, pos, points);
     }
     state.rosters.push(RosterEntry {
+        reserve: false,
         team_id: "t1".into(),
         player_id: "owned".into(),
         slot: None,
@@ -350,6 +352,7 @@ fn rank_policies_fill_eligible_starters_without_needing_projected_points() {
     }
     state.evidence.retain(|row| row.player_id != "dst");
     state.rosters.push(RosterEntry {
+        reserve: false,
         team_id: "t1".into(),
         player_id: "owned".into(),
         slot: None,

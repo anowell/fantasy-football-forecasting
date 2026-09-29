@@ -9,7 +9,7 @@ static SYNC: Mutex<()> = Mutex::const_new(());
 fn read_status(store: &Path) -> Value {
     std::fs::read(store.with_extension("espn-sync.json"))
         .ok().and_then(|raw| serde_json::from_slice(&raw).ok())
-        .unwrap_or_else(|| json!({"status":"not_connected","message":"ESPN rosters have not been synced. Save ESPN_SWID and ESPN_S2 in the local .env, then refresh.","last_success":null}))
+        .unwrap_or_else(|| json!({"status":"not_connected","message":"ESPN rosters have not been synced. Run just login-espn, then refresh.","last_success":null}))
 }
 
 pub(crate) async fn status(State(app): State<App>) -> Json<Value> {
@@ -63,8 +63,16 @@ pub(crate) async fn refresh(State(app): State<App>) -> Result<Json<Value>, ApiEr
         _ => json!({"status":"failed","message":"ESPN sync could not finish; previous roster retained."}),
     };
     let previous = read_status(&app.path);
+    let succeeded = matches!(report["status"].as_str(), Some("synced" | "unchanged"));
+    if !succeeded {
+        for key in ["scoring", "warnings", "scoring_period_id"] {
+            if !previous[key].is_null() {
+                report[key] = previous[key].clone();
+            }
+        }
+    }
     report["checked_at"] = json!(fff::now());
-    report["last_success"] = if matches!(report["status"].as_str(), Some("synced" | "unchanged")) {
+    report["last_success"] = if succeeded {
         report["observed_at"].clone()
     } else {
         previous["last_success"].clone()

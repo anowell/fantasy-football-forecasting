@@ -47,6 +47,7 @@ test('draft sidebar tabs, history navigation, fuzzy filter and structural edit p
             source: 'draft',
             acquired_at: 1788652800,
             draft_pick: index + 1,
+            reserve: false,
           });
         }
         const h = await mock(page, snapshot);

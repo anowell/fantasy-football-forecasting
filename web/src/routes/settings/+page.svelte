@@ -155,6 +155,8 @@
             bind:value={draft.bench_slots}
           /></label
         ><label
+          >IR slots<input type="number" min="0" max="100" bind:value={draft.reserve_slots} /></label
+        ><label
           >Draft type<select bind:value={draft.snake}
             ><option value={true}>Snake</option><option value={false}>Linear</option></select
           ></label

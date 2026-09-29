@@ -155,7 +155,7 @@ class Reconciliation(unittest.TestCase):
         config = {"season": 2026, "my_team": "me", "teams": [{"id": "me"}, {"id": "rival"}],
                   "starters": [{"id": "qb", "positions": ["QB"]}, {"id": "rb1", "positions": ["RB"]},
                                {"id": "rb2", "positions": ["RB"]}, {"id": "flex", "positions": ["RB", "WR", "TE"]}],
-                  "bench_slots": 2}
+                  "bench_slots": 2, "reserve_slots": 1}
         return snapshot, {"revision": 7, "config": config, "rosters": []}
 
     def test_one_atomic_batch_drops_before_adds_and_keeps_existing_acquisition(self):
@@ -182,7 +182,7 @@ class Reconciliation(unittest.TestCase):
                             for row in command["action"]["actions"]]
         self.assertEqual(reconciliation(snapshot, state)["action"]["actions"], [])
 
-    def test_rejects_unmapped_teams_mismatched_slots_and_reserve_loss(self):
+    def test_rejects_unmapped_teams_mismatched_slots_and_reserve_capacity(self):
         snapshot, state = self.setup_snapshot()
         state["config"]["teams"][1]["id"] = "wrong"
         with self.assertRaisesRegex(ValueError, "team-map"):
@@ -192,9 +192,52 @@ class Reconciliation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "starting slots"):
             reconciliation(snapshot, state)
         snapshot, state = self.setup_snapshot()
-        snapshot["rosters"][0]["status"] = "reserve"
-        with self.assertRaisesRegex(ValueError, "reserve support"):
+        state["config"]["reserve_slots"] = 0
+        with self.assertRaisesRegex(ValueError, "reserve capacity"):
             reconciliation(snapshot, state)
+
+    def test_new_reserve_ownership_is_added_then_reserved_atomically(self):
+        snapshot, state = self.setup_snapshot()
+        snapshot["rosters"].append({"player_id": "p5", "team_id": "me", "status": "reserve", "slot": None})
+        actions = reconciliation(snapshot, state)["action"]["actions"]
+        add = {"action": "add", "team": "me", "player": "p5", "slot": None, "source": "ESPN roster observation"}
+        reserve = {"action": "set_reserve", "team": "me", "player": "p5", "reserve": True}
+        self.assertIn(add, actions)
+        self.assertIn(reserve, actions)
+        self.assertLess(actions.index(add), actions.index(reserve))
+
+    def test_reserve_move_preserves_acquisition_and_repeat_is_noop(self):
+        snapshot, state = self.setup_snapshot()
+        first = reconciliation(snapshot, state)["action"]["actions"]
+        state["rosters"] = [{"player_id": row["player"], "team_id": row["team"], "slot": row["slot"],
+                             "reserve": False, "acquired_at": 123, "source": "draft", "draft_pick": index}
+                            for index, row in enumerate(first, 1)]
+        snapshot["rosters"][0].update(status="reserve", slot=None)
+        original = copy.deepcopy(state["rosters"][0])
+        self.assertEqual(reconciliation(snapshot, state)["action"]["actions"],
+                         [{"action": "set_reserve", "team": "me", "player": "p1", "reserve": True}])
+        self.assertEqual(state["rosters"][0], original)
+        state["rosters"][0].update(reserve=True, slot=None)
+        self.assertEqual(reconciliation(snapshot, state)["action"]["actions"], [])
+
+    def test_return_from_reserve_restores_submitted_starting_slot_after_activation(self):
+        snapshot, state = self.setup_snapshot()
+        first = reconciliation(snapshot, state)["action"]["actions"]
+        state["rosters"] = [{"player_id": row["player"], "team_id": row["team"], "slot": row["slot"]}
+                            for row in first]
+        state["rosters"][0].update(reserve=True, slot=None)
+        self.assertEqual(reconciliation(snapshot, state)["action"]["actions"],
+                         [{"action": "set_reserve", "team": "me", "player": "p1", "reserve": False},
+                          {"action": "set_slot", "team": "me", "player": "p1", "slot": "rb1"}])
+
+    def test_return_from_reserve_to_bench_preserves_ownership(self):
+        snapshot, state = self.setup_snapshot()
+        first = reconciliation(snapshot, state)["action"]["actions"]
+        state["rosters"] = [{"player_id": row["player"], "team_id": row["team"], "slot": row["slot"]}
+                            for row in first]
+        state["rosters"][3].update(reserve=True)
+        self.assertEqual(reconciliation(snapshot, state)["action"]["actions"],
+                         [{"action": "set_reserve", "team": "me", "player": "p4", "reserve": False}])
 
     def test_rejects_batch_limit_without_partial_apply(self):
         snapshot, state = self.setup_snapshot()

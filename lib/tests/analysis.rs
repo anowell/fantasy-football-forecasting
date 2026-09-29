@@ -75,6 +75,7 @@ fn fixture() -> LeagueState {
     }
     for id in ["rb", "wr", "te"] {
         state.rosters.push(RosterEntry {
+            reserve: false,
             player_id: id.into(),
             team_id: "a".into(),
             slot: None,
@@ -504,6 +505,7 @@ fn partial_season_estimates_follow_scoring_and_mark_derived_reference_context() 
         && row.explanation.contains("Season-total starter proxy")));
     let mut trade_state = state.clone();
     trade_state.rosters.push(RosterEntry {
+        reserve: false,
         player_id: "wr2".into(),
         team_id: "b".into(),
         slot: None,
@@ -1417,6 +1419,7 @@ fn draft_board_benchmark() {
                 }
                 if index < teams * 10 {
                     state.rosters.push(RosterEntry {
+                        reserve: false,
                         player_id: id,
                         team_id: format!("t{}", index / 10),
                         slot: None,

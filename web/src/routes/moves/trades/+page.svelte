@@ -202,7 +202,8 @@
       <label
         >Player to move<select bind:value={player}
           ><option value="">Choose rostered player</option>{#each snapshot.rosters as r}<option
-              value={r.player_id}>{snapshot.players[r.player_id]?.name} · {r.team_id}</option
+              value={r.player_id}
+              >{snapshot.players[r.player_id]?.name} · {r.team_id}{r.reserve ? ' · IR' : ''}</option
             >{/each}</select
         ></label
       ><label

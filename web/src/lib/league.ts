@@ -94,6 +94,13 @@ export function optimistic(state: LeagueState, command: CommandRequest): LeagueS
     const r = s.rosters.find((r) => r.player_id === a.player && r.team_id === a.team);
     if (r) r.slot = a.slot;
   }
+  if (a.action === 'set_reserve') {
+    const r = s.rosters.find((r) => r.player_id === a.player && r.team_id === a.team);
+    if (r) {
+      r.reserve = a.reserve;
+      r.slot = null;
+    }
+  }
   if (a.action === 'add') {
     remove(a.player);
     s.rosters.push({
@@ -103,6 +110,7 @@ export function optimistic(state: LeagueState, command: CommandRequest): LeagueS
       acquired_at: command.effective_at,
       source: a.source,
       draft_pick: null,
+      reserve: false,
     });
   }
   if (a.action === 'trade')
@@ -170,6 +178,7 @@ export function optimistic(state: LeagueState, command: CommandRequest): LeagueS
         acquired_at: current?.acquired_at ?? command.effective_at,
         source: 'draft',
         draft_pick: a.pick,
+        reserve: current?.reserve ?? false,
       });
     }
   }
@@ -185,6 +194,7 @@ export function optimistic(state: LeagueState, command: CommandRequest): LeagueS
       acquired_at: command.effective_at,
       source: 'draft',
       draft_pick: pick,
+      reserve: false,
     });
   }
 

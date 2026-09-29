@@ -239,12 +239,14 @@ pub fn schema() -> Value {
             {"action":"create_team","id":"team","name":"Team name"}, {"action":"remove_team","team":"team"},
             {"action":"add","team":"team","player":"canonical ID or current shorthand","slot":null,"source":"waivers"},
             {"action":"drop","team":"team","player":"id"}, {"action":"set_slot","team":"team","player":"id","slot":null},
+            {"action":"set_reserve","team":"team","player":"id","reserve":true},
             {"action":"trade","transfers":[{"player":"id","from":"team","to":"other"}]},
             {"action":"batch","actions":[{"action":"drop","team":"team","player":"outgoing"},{"action":"add","team":"team","player":"incoming","slot":null,"source":"waivers"}]},
             {"action":"draft","team":"team","player":"id","pick":null},
             {"action":"insert_draft_slot","pick":1}, {"action":"remove_draft_slot","pick":1}, {"action":"move_pick","from":1,"to":2},
             {"action":"correct_pick","pick":1,"team":"team","player":"id"}, {"action":"remove_pick","pick":1}
         ],
+        "reserve":"LeagueConfig.reserve_slots defaults to 0. RosterEntry.reserve defaults to false. Reserve players remain owned, consume reserve capacity instead of active capacity, and cannot start or enter optimized lineups. set_reserve clears the starter slot; activate with reserve=false before set_slot. Atomic batches validate final capacities. Trades preserve reserve placement; reserve-asset trade analysis requires a separate activation scenario. CLI: fffmgr reserve TEAM/PLAYER; fffmgr activate TEAM/PLAYER.",
         "draft_repairs":"insert_draft_slot shifts occupied picks at/after pick later; remove_draft_slot deletes the occupant and shifts later picks earlier; move_pick moves to a hole or swaps occupants. All require draft unlocked and indices 1–10000. Affected pick teams follow the draft schedule; subsequent roster acquisitions and drops are preserved. remove_pick only clears a slot. correct_pick assigns a player to a slot.",
         "projection_columns":"LeagueConfig.projection_columns controls visible provider columns, the Projected average, the Upside scenario, ordinary team/player forecasts and moves. Draft VOR, VONA and lineup gain use the independent value_projection setting. null selects all imported sources; [] selects none and forecasts are unavailable; a name array selects exactly those sources. Missing or unscoreable player/source values are excluded from the mean, never replaced with zero or an unselected provider. Analysis-column visibility remains presentation-only.",
         "bench_upside":{"config":"upside_optimism: finite number 0..1 (default 0.5); show_upside: boolean (default true, presentation only).", "formula":"Upside = mean + upside_optimism * (maximum - mean), over usable selected-source forecasts. Zero is consensus; one is the highest selected forecast. One source gives no uplift; none gives null. This is an optimistic scenario, not calibrated probability, confidence, percentile or a learned breakout multiplier.", "board":"upside_points and reference_upside_points are independent of value_projection. sort=upside_points / fff draft --sort upside_points sorts descending, unknown last. value_projected_points exposes the input used by draft value metrics. upside_basis describes the scenario."},
@@ -254,8 +256,8 @@ pub fn schema() -> Value {
         "last_season_points":"Board last_season is the previous year. Rows include last_season_points and last_season_covered_weeks from that full season's actuals, independent of the current query week. Latest eligible known/effective/source revision wins per player/week; league scoring applies. Unknown totals remain null; partial totals retain coverage. Use sort=last_season_points or fff draft --sort last_season_points.",
         "reference_scoring":"Optional board query reference_scoring=ppr|half-ppr|non-ppr (CLI --reference-scoring) adds reference_projected_points, reference_upside_points, reference_scores and last_season_reference_points. Every score is recomputed using the same evidence, selected source, roster and cutoff under the full reference preset, including replacement pools and feasible lineups. Primary ordering stays in league scoring. Equal full scoring rules skip comparison and return reference_scoring=null. Unavailable categories and mismatched scoring-bound points remain unavailable. These are app-calculated references, not provider-published totals or historical ratios.",
         "scoring_presets": scoring_presets,
-        "batch_limits":"1–100 import/import_rankings/add/drop/set_slot/trade actions; final roster is validated atomically",
-        "roster_slots":"slot=null means bench or not yet assigned to a starter slot. Total capacity is starters plus bench_slots; draft picks begin unassigned. Locked starter assignments enforce eligibility and one player per slot.",
+        "batch_limits":"1–100 import/import_rankings/add/drop/set_slot/set_reserve/trade actions; final roster is validated atomically",
+        "roster_slots":"slot=null means bench or reserve according to reserve flag. Active capacity is starters plus bench_slots; reserve capacity is reserve_slots; draft picks begin unassigned. Locked starter assignments enforce eligibility and one player per slot.",
         "default_config":fff::LeagueConfig::default(),
         "import_example":{"players":[{"id":"00-example","name":"Example Player","nfl_team":"SEA","number":32,"position":"RB","status":"active","bye_week":9}],"evidence":[{"player_id":"00-example","season":2026,"week":1,"kind":"projection","source":"your-provider","known_at":1788652800_i64,"effective_at":1788652800_i64,"stats":{"rushing_yards":75.0,"rushing_tds":0.5},"points":null,"opportunity":15.0,"unavailable_stats":[]}]},
         "stat_fields":fff::StatLine::schema(),
@@ -858,7 +860,11 @@ fn player_table_with_sources(rows: &[Value], sources: &[&str]) {
         if roster {
             line.push_str(&format!(
                 "  {:<13} {}",
-                row["slot"].as_str().unwrap_or("bench"),
+                if row["reserve"].as_bool() == Some(true) {
+                    "reserve"
+                } else {
+                    row["slot"].as_str().unwrap_or("bench")
+                },
                 scalar(&row["source"])
             ));
         }

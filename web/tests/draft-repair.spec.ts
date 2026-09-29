@@ -19,6 +19,7 @@ function history() {
       source: 'draft',
       acquired_at: 1788652800,
       draft_pick: index + 1,
+      reserve: false,
     });
   }
   return state;
@@ -150,6 +151,7 @@ test('history fuzzy picker fills a hole; moving swaps or leaves an empty source'
   expect(h.snapshot.rosters.find((entry) => entry.player_id === 'maye')).toMatchObject({
     team_id: 'ram',
     draft_pick: 12,
+    reserve: false,
   });
   await page.getByRole('button', { name: 'Add player at pick 11', exact: true }).click();
   await page.getByRole('textbox', { name: 'Find draft player', exact: true }).press('Escape');

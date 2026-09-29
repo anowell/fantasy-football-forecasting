@@ -52,6 +52,14 @@ enum Command {
     Bench {
         assignment: String,
     },
+    /// Move an owned player into a reserve slot.
+    Reserve {
+        assignment: String,
+    },
+    /// Move a reserve player back to the active bench.
+    Activate {
+        assignment: String,
+    },
     /// Atomic multi-party trade: TEAM/PLAYER=DESTINATION [TEAM/PLAYER=DESTINATION ...]
     Trade {
         #[arg(required=true, value_parser=transfer)]
@@ -171,7 +179,7 @@ fn run(args: &Args) -> fff::Result<()> {
                 if !state.config.teams.iter().any(|t| &t.id == team) {
                     return Err(fff::Error::Invalid(format!("Unknown team {team}")));
                 }
-                let rows = state.rosters.iter().filter(|r| &r.team_id==team).map(|r| serde_json::json!({"player":state.players.get(&r.player_id),"slot":r.slot,"source":r.source,"acquired_at":r.acquired_at,"draft_pick":r.draft_pick})).collect::<Vec<_>>();
+                let rows = state.rosters.iter().filter(|r| &r.team_id==team).map(|r| serde_json::json!({"player":state.players.get(&r.player_id),"slot":r.slot,"reserve":r.reserve,"source":r.source,"acquired_at":r.acquired_at,"draft_pick":r.draft_pick})).collect::<Vec<_>>();
                 return emit(&rows, args.common.json);
             }
             return emit(&state.config.teams, args.common.json);
@@ -218,6 +226,14 @@ fn run(args: &Args) -> fff::Result<()> {
                 team,
                 player,
                 slot: None,
+            }
+        }
+        Command::Reserve { assignment } | Command::Activate { assignment } => {
+            let (team, player) = pair(assignment)?;
+            Action::SetReserve {
+                team,
+                player,
+                reserve: matches!(&args.command, Command::Reserve { .. }),
             }
         }
         Command::Trade { transfers } => Action::Trade {

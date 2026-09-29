@@ -128,3 +128,29 @@ test('manual week survives a delayed automatic response and team switch', async 
   await expect(page.locator('.inseason-decisions tbody tr')).toHaveCount(1);
   await expect(page.locator('.inseason-decisions tbody tr')).toContainText('JaMarr Chase');
 });
+
+test('team decisions separate IR from bench and retain ownership', async ({ page }) => {
+  const initial = fixture();
+  initial.config.reserve_slots = 1;
+  initial.rosters = [
+    {
+      player_id: 'walker',
+      team_id: 'brc',
+      reserve: true,
+      slot: null,
+      acquired_at: 1,
+      source: 'test',
+      draft_pick: null,
+    },
+  ];
+  await mock(page, initial);
+  await page.route('**/api/analysis/decisions?**', (route) => route.fulfill({ json: decisions() }));
+  await page.goto('/teams');
+  const panel = page.locator('.inseason-decisions');
+  await expect(panel.locator('.player-name', { hasText: 'Kenneth Walker' })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'IR (1)', exact: true }).click();
+  await expect(panel.locator('tbody tr')).toHaveCount(1);
+  await expect(panel.locator('tbody tr')).toContainText('RB · IR');
+  await panel.getByRole('button', { name: 'Watchlist', exact: true }).click();
+  await expect(panel.locator('.player-name', { hasText: 'Kenneth Walker' })).toHaveCount(0);
+});

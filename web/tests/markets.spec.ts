@@ -46,6 +46,7 @@ for (const width of [1280, 390]) {
       acquired_at: 1788652800,
       source: 'test',
       draft_pick: null,
+      reserve: false,
     }));
     const h = await mock(page, initial);
     await page.route('**/api/analysis/markets?**', (route) => route.fulfill({ json: markets() }));
@@ -82,6 +83,7 @@ test('market failure preserves team analysis and retry can recover', async ({ pa
       acquired_at: 1,
       source: 'test',
       draft_pick: null,
+      reserve: false,
     },
   ];
   await mock(page, initial);

@@ -160,7 +160,7 @@ pub fn validate_config(config: &LeagueConfig) -> Result<()> {
     if config.starters.len() > 16 || config.starters.is_empty() {
         return Err(invalid("Configure between 1 and 16 starting slots"));
     }
-    if config.bench_slots > 100 || config.teams.len() > 64 {
+    if config.bench_slots > 100 || config.reserve_slots > 100 || config.teams.len() > 64 {
         return Err(invalid("League exceeds supported roster/team limits"));
     }
     for (position, rank) in &config.vor_depth_overrides {
@@ -238,11 +238,19 @@ pub fn validate_config(config: &LeagueConfig) -> Result<()> {
 
 fn validate_roster(state: &LeagueState, team: &str) -> Result<()> {
     let roster: Vec<_> = state.rosters.iter().filter(|r| r.team_id == team).collect();
-    if roster.len() > state.config.starters.len() + state.config.bench_slots {
+    if roster.iter().filter(|r| r.reserve).count() > state.config.reserve_slots {
+        return Err(invalid(format!("{team} exceeds reserve capacity")));
+    }
+    if roster.iter().filter(|r| !r.reserve).count()
+        > state.config.starters.len() + state.config.bench_slots
+    {
         return Err(invalid(format!("{team} exceeds roster capacity")));
     }
     let mut occupied = BTreeSet::new();
     for entry in &roster {
+        if entry.reserve && entry.slot.is_some() {
+            return Err(invalid("Reserve players cannot occupy starter slots"));
+        }
         if let Some(slot_id) = &entry.slot {
             let slot = state
                 .config
@@ -272,9 +280,10 @@ fn validate_roster(state: &LeagueState, team: &str) -> Result<()> {
         if roster
             .iter()
             .filter(|r| {
-                state.players[&r.player_id]
-                    .position
-                    .eq_ignore_ascii_case(position)
+                !r.reserve
+                    && state.players[&r.player_id]
+                        .position
+                        .eq_ignore_ascii_case(position)
             })
             .count()
             > *limit
@@ -367,10 +376,11 @@ fn apply_action(
                         | Action::Add { .. }
                         | Action::Drop { .. }
                         | Action::SetSlot { .. }
+                        | Action::SetReserve { .. }
                         | Action::Trade { .. }
                 ) {
                     return Err(invalid(
-                        "Batches support import, import_rankings, add, drop, set_slot and trade",
+                        "Batches support import, import_rankings, add, drop, set_slot, set_reserve and trade",
                     ));
                 }
                 if let Action::Add { source, .. } = action {
@@ -554,6 +564,7 @@ fn apply_action(
                 return Err(invalid("Acquisition source is required in locked mode"));
             }
             state.rosters.push(RosterEntry {
+                reserve: false,
                 player_id: player,
                 team_id: team.clone(),
                 slot: slot.clone(),
@@ -574,6 +585,23 @@ fn apply_action(
                 .ok_or_else(|| invalid("Player is not on that team"))?;
             state.rosters.remove(index);
         }
+        Action::SetReserve {
+            team,
+            player,
+            reserve,
+        } => {
+            let player = resolve_player(state, player)?;
+            let entry = state
+                .rosters
+                .iter_mut()
+                .find(|r| r.player_id == player && &r.team_id == team)
+                .ok_or_else(|| invalid("Player is not on that team"))?;
+            entry.reserve = *reserve;
+            entry.slot = None;
+            if validate && state.config.roster_locked {
+                validate_roster(state, team)?;
+            }
+        }
         Action::SetSlot { team, player, slot } => {
             let player = resolve_player(state, player)?;
             let entry = state
@@ -581,6 +609,11 @@ fn apply_action(
                 .iter_mut()
                 .find(|r| r.player_id == player && &r.team_id == team)
                 .ok_or_else(|| invalid("Player is not on that team"))?;
+            if entry.reserve && slot.is_some() {
+                return Err(invalid(
+                    "Activate reserve player before assigning a starter slot",
+                ));
+            }
             entry.slot = slot.clone();
             if validate && state.config.roster_locked {
                 validate_roster(state, team)?;
@@ -738,6 +771,7 @@ fn apply_action(
             if !preserve_later_acquisition && !preserve_later_drop {
                 state.rosters.retain(|r| r.player_id != id);
                 state.rosters.push(RosterEntry {
+                    reserve: current.as_ref().is_some_and(|r| r.reserve),
                     player_id: id,
                     team_id: team.clone(),
                     slot: None,
@@ -845,6 +879,7 @@ fn draft_assign(
     });
     state.draft.sort_by_key(|p| p.pick);
     state.rosters.push(RosterEntry {
+        reserve: false,
         player_id: id,
         team_id: team.into(),
         slot: None,
@@ -872,6 +907,7 @@ fn canonical_action(state: &LeagueState, action: &Action) -> Result<Action> {
         Action::Add { player, .. }
         | Action::Drop { player, .. }
         | Action::SetSlot { player, .. }
+        | Action::SetReserve { player, .. }
         | Action::Draft { player, .. }
         | Action::CorrectPick { player, .. } => {
             *player = resolve_player(state, player)?;

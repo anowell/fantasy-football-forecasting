@@ -118,7 +118,7 @@ pub fn decisions(state: &LeagueState, team: &str, query: &Query) -> Result<Decis
     let roster: Vec<_> = state
         .rosters
         .iter()
-        .filter(|r| r.team_id == team)
+        .filter(|r| r.team_id == team && !r.reserve)
         .map(|r| r.player_id.clone())
         .collect();
     let lineup = analysis::optimize_lineup_prepared(state, &roster, &prepared, week)?;

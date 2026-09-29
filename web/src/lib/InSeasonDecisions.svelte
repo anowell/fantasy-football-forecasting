@@ -50,6 +50,12 @@
   let limit = $state(20);
   let scroller = $state<HTMLDivElement>();
   const snapshot = $derived($league.state!);
+  const reserveIds = $derived(
+    new Set(snapshot.rosters.filter((r) => r.reserve).map((r) => r.player_id)),
+  );
+  const teamReserveCount = $derived(
+    snapshot.rosters.filter((r) => r.team_id === team && r.reserve).length,
+  );
   const positions = ['QB', 'RB', 'WR', 'TE', 'K', 'DST'];
   const rows = $derived(
     (report?.players ?? [])
@@ -57,7 +63,9 @@
         const player = snapshot.players[row.player_id];
         return (
           player &&
-          (view === 'roster' ? row.owner === team : row.owner !== team) &&
+          (view === 'watchlist'
+            ? row.owner !== team
+            : row.owner === team && reserveIds.has(row.player_id) === (view === 'reserve')) &&
           (!position || player.position === position) &&
           matches(player, search)
         );
@@ -138,6 +146,14 @@
         }}>Roster</button
       >
       <button
+        class:active={view === 'reserve'}
+        aria-pressed={view === 'reserve'}
+        onclick={() => {
+          view = 'reserve';
+          limit = 20;
+        }}>IR ({teamReserveCount})</button
+      >
+      <button
         class:active={view === 'watchlist'}
         aria-pressed={view === 'watchlist'}
         onclick={() => {
@@ -151,6 +167,11 @@
         Investigate players outside this roster. Ownership reflects saved rosters; confirm
         availability before a claim or trade. These are comparison candidates, not recommended
         acquisitions.
+      </p>
+    {:else if view === 'reserve'}
+      <p>
+        Injured reserve is separate from the bench. These players stay owned, are excluded from
+        active lineups, and need an open active spot before activation.
       </p>
     {:else}
       <p>
@@ -214,9 +235,11 @@
                   ><PlayerName player={snapshot.players[row.player_id]} />
                   <small
                     >{snapshot.players[row.player_id].position} · {row.owner === team
-                      ? row.starter
-                        ? 'Projected starter'
-                        : 'Bench'
+                      ? reserveIds.has(row.player_id)
+                        ? 'IR'
+                        : row.starter
+                          ? 'Projected starter'
+                          : 'Bench'
                       : row.owner
                         ? `${ownerName(row.owner)} · trade only`
                         : 'Unclaimed in saved rosters'}</small

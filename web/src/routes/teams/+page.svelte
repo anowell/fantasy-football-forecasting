@@ -20,6 +20,7 @@
   const snapshot = $derived($league.state!);
   const team = $derived(selected || snapshot.config.my_team || snapshot.config.teams[0]?.id || '');
   const report = $derived(reports.find((r) => r.team_id === team));
+  const reserves = $derived(snapshot.rosters.filter((r) => r.team_id === team && r.reserve));
   $effect(() => {
     const revision = snapshot.revision;
     const season = snapshot.config.season;
@@ -200,6 +201,13 @@
         >
       </table>
     </div>
+    {#if reserves.length}<details class="panel-body">
+        <summary>Injured reserve · {reserves.length} / {snapshot.config.reserve_slots}</summary>
+        <p class="muted">Owned players outside the active lineup and bench.</p>
+        {#each reserves as entry}<div class="roster-row">
+            <PlayerName player={snapshot.players[entry.player_id]} /><span>IR</span>
+          </div>{/each}
+      </details>{/if}
     <div class="panel-body"><Evidence meta={report.meta} revision={snapshot.revision} /></div>
   </section>
   {#if detail}<section class="panel section-gap">

@@ -6,6 +6,8 @@
     checked_at?: number;
     last_success?: number | null;
     changes?: number;
+    warnings?: string[];
+    scoring_period_id?: number;
   };
   let result = $state<Status | null>(null);
   let busy = $state(false);
@@ -41,7 +43,9 @@
 <section class="panel panel-body sync-status" aria-label="ESPN roster sync">
   <div>
     <strong
-      >{result?.last_success ? 'ESPN roster observation' : 'Roster ownership unverified'}</strong
+      >{result?.last_success
+        ? `ESPN${result.scoring_period_id ? ` Week ${result.scoring_period_id}` : ''} roster/lineup observation`
+        : 'Roster ownership unverified'}</strong
     >
     <p class="muted">
       {result?.last_success
@@ -49,6 +53,12 @@
         : 'Local rosters may differ from ESPN. Treat waiver availability and trade ownership as provisional.'}
     </p>
     {#if result?.message}<p class="amber">{result.message}</p>{/if}
+    {#if result?.last_success && result.scoring_period_id}<p class="muted">
+        Synced ESPN Week {result.scoring_period_id} lineup; projections use the selected planning week.
+      </p>{/if}
+    {#if result?.warnings?.length}
+      {#each result.warnings as warning}<p class="amber">{warning}</p>{/each}
+    {/if}
     {#if error}<p class="amber" role="alert">{error}</p>{/if}
     {#if result?.status === 'synced'}<p role="status">
         Applied {result.changes} roster changes locally.

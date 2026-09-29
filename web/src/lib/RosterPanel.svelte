@@ -10,7 +10,7 @@
   const selected = $derived(team || snapshot.config.my_team || snapshot.config.teams[0]?.id || '');
   const entries = $derived(
     snapshot.rosters
-      .filter((r) => r.team_id === selected)
+      .filter((r) => r.team_id === selected && !r.reserve)
       .toSorted((a, b) =>
         order === 'draft'
           ? (a.draft_pick ?? 999) - (b.draft_pick ?? 999)
@@ -19,6 +19,7 @@
             ),
       ),
   );
+  const reserves = $derived(snapshot.rosters.filter((r) => r.team_id === selected && r.reserve));
   const positions = $derived(
     [...new Set(snapshot.draft.map((p) => snapshot.players[p.player_id]?.position ?? '?'))].sort(),
   );
@@ -78,8 +79,20 @@
           </div></span
         >
       </div>{:else}<div class="empty">The next pick starts this roster.</div>{/each}
+    {#if reserves.length}
+      <div class="panel-head">
+        <strong>Injured reserve</strong><span class="muted"
+          >{reserves.length} / {snapshot.config.reserve_slots} IR</span
+        >
+      </div>
+      {#each reserves as entry}<div class="roster-row">
+          <span class="pill">IR</span><PlayerName player={snapshot.players[entry.player_id]} /><span
+            class="muted">Outside active roster</span
+          >
+        </div>{/each}
+    {/if}
     <div class="panel-body muted">
-      {entries.length} / {snapshot.config.starters.length + snapshot.config.bench_slots} roster spots
-      · <a href="/teams">Compare teams →</a>
+      {entries.length} / {snapshot.config.starters.length + snapshot.config.bench_slots} active roster
+      spots · <a href="/teams">Compare teams →</a>
     </div>{/if}
 </section>

@@ -4,6 +4,7 @@
   import { matches } from '$lib/search';
   import PlayerName from '$lib/PlayerName.svelte';
   import History from '$lib/History.svelte';
+  import type { RosterEntry } from '$lib/types';
   let team = $state('');
   let search = $state('');
   let source = $state('waiver');
@@ -14,6 +15,15 @@
   const snapshot = $derived($league.state!);
   const selected = $derived(team || snapshot.config.my_team || snapshot.config.teams[0]?.id || '');
   const roster = $derived(snapshot.rosters.filter((r) => r.team_id === selected));
+  const activeRoster = $derived(roster.filter((r) => !r.reserve));
+  const reserves = $derived(roster.filter((r) => r.reserve));
+  const activeCapacity = $derived(snapshot.config.starters.length + snapshot.config.bench_slots);
+  const activeFull = $derived(
+    snapshot.config.roster_locked && activeRoster.length >= activeCapacity,
+  );
+  const reserveFull = $derived(
+    snapshot.config.roster_locked && reserves.length >= snapshot.config.reserve_slots,
+  );
   const available = $derived(
     Object.values(snapshot.players).filter(
       (p) => !snapshot.rosters.some((r) => r.player_id === p.id) && matches(p, search),
@@ -23,6 +33,72 @@
     return Math.floor(new Date(effective).getTime() / 1000);
   }
 </script>
+
+{#snippet rosterRow(r: RosterEntry)}
+  <div class="roster-row reserve-roster-row">
+    <PlayerName player={snapshot.players[r.player_id]} />
+    <div class="roster-controls">
+      {#if r.reserve}
+        <button
+          disabled={activeFull}
+          title={activeFull
+            ? 'Free an active roster spot before activating this player'
+            : 'Return to the active roster bench'}
+          onclick={() =>
+            league.enqueue(
+              { action: 'set_reserve', team: selected, player: r.player_id, reserve: false },
+              'manual',
+              reason || null,
+              time(),
+            )}>Activate</button
+        >
+      {:else}
+        <select
+          aria-label={`Lineup slot for ${snapshot.players[r.player_id]?.name}`}
+          value={r.slot ?? ''}
+          onchange={(e) =>
+            league.enqueue(
+              {
+                action: 'set_slot',
+                team: selected,
+                player: r.player_id,
+                slot: e.currentTarget.value || null,
+              },
+              'manual',
+              reason || null,
+              time(),
+            )}
+        >
+          <option value="">Bench</option>
+          {#each snapshot.config.starters.filter( (s) => s.positions.includes(snapshot.players[r.player_id]?.position) ) as slot}<option
+              value={slot.id}>{slot.id.toUpperCase()}</option
+            >{/each}
+        </select>
+        {#if snapshot.config.reserve_slots > 0}<button
+            disabled={reserveFull}
+            title={reserveFull ? 'IR is full' : 'Move to an IR slot'}
+            onclick={() =>
+              league.enqueue(
+                { action: 'set_reserve', team: selected, player: r.player_id, reserve: true },
+                'manual',
+                reason || null,
+                time(),
+              )}>Move to IR</button
+          >{/if}
+      {/if}
+      <button
+        class="danger"
+        onclick={() =>
+          league.enqueue(
+            { action: 'drop', team: selected, player: r.player_id },
+            source,
+            reason || null,
+            time(),
+          )}>Drop</button
+      >
+    </div>
+  </div>
+{/snippet}
 
 <EspnSync />
 <div class="page-heading">
@@ -69,41 +145,24 @@
   <section class="panel">
     <div class="panel-head">
       <h2>{snapshot.config.teams.find((t) => t.id === selected)?.name ?? 'Roster'}</h2>
-      <span class="muted"
-        >{roster.length} / {snapshot.config.starters.length + snapshot.config.bench_slots}</span
-      >
+      <span class="muted">{activeRoster.length} / {activeCapacity} active</span>
     </div>
-    {#each roster as r}<div class="roster-row" style="grid-template-columns:1fr auto auto">
-        <PlayerName player={snapshot.players[r.player_id]} /><select
-          aria-label={`Lineup slot for ${snapshot.players[r.player_id]?.name}`}
-          value={r.slot ?? ''}
-          onchange={(e) =>
-            league.enqueue(
-              {
-                action: 'set_slot',
-                team: selected,
-                player: r.player_id,
-                slot: e.currentTarget.value || null,
-              },
-              'manual',
-              reason || null,
-              time(),
-            )}
-          ><option value="">Bench</option
-          >{#each snapshot.config.starters.filter( (s) => s.positions.includes(snapshot.players[r.player_id]?.position) ) as slot}<option
-              value={slot.id}>{slot.id.toUpperCase()}</option
-            >{/each}</select
-        ><button
-          class="danger"
-          onclick={() =>
-            league.enqueue(
-              { action: 'drop', team: selected, player: r.player_id },
-              source,
-              reason || null,
-              time(),
-            )}>Drop</button
-        >
-      </div>{:else}<div class="empty">Add players from the available pool.</div>{/each}
+    {#each activeRoster as r}{@render rosterRow(r)}{:else}<div class="empty">
+        Add players from the available pool.
+      </div>{/each}
+    {#if snapshot.config.reserve_slots > 0 || reserves.length}
+      <div class="panel-head">
+        <h3>Injured reserve</h3>
+        <span class="muted">{reserves.length} / {snapshot.config.reserve_slots} IR</span>
+      </div>
+      <p class="panel-body muted">
+        IR players remain owned and do not use active or bench capacity. Activation requires an open
+        active spot.
+      </p>
+      {#each reserves as r}{@render rosterRow(r)}{:else}<div class="empty">
+          No players on IR.
+        </div>{/each}
+    {/if}
   </section>
   <section class="panel">
     <div class="panel-head">
@@ -117,7 +176,10 @@
     <div style="max-height:560px;overflow:auto">
       {#each available as p}<div class="roster-row" style="grid-template-columns:35px 1fr auto">
           <span class="position {p.position}">{p.position}</span><PlayerName player={p} /><button
-            disabled={!selected}
+            disabled={!selected || activeFull}
+            title={activeFull
+              ? 'Active roster full; free a spot before adding'
+              : 'Add to active roster'}
             onclick={() =>
               league.enqueue(
                 { action: 'add', team: selected, player: p.id, slot: null, source },
@@ -131,3 +193,24 @@
   </section>
 </div>
 <div class="section-gap"><History events={$league.events} {snapshot} team={selected} /></div>
+
+<style>
+  .reserve-roster-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .roster-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  @media (max-width: 600px) {
+    .reserve-roster-row {
+      grid-template-columns: 1fr;
+    }
+    .roster-controls {
+      justify-content: flex-start;
+    }
+  }
+</style>

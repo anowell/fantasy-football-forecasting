@@ -421,7 +421,7 @@ struct PreparedRoster {
 
 impl PreparedRoster {
     fn new(state: &LeagueState, team: &str, prepared: &PreparedAnalysis) -> Result<Self> {
-        Self::from_roster(state, roster_ids(state, team), prepared, true)
+        Self::from_roster(state, active_roster_ids(state, team), prepared, true)
     }
 
     fn from_roster(
@@ -743,7 +743,7 @@ fn prepare_vona(context: &StrategyContext<'_>) -> VonaPrepared {
             .config
             .teams
             .iter()
-            .map(|team| (team.id.clone(), roster_ids(state, &team.id)))
+            .map(|team| (team.id.clone(), active_roster_ids(state, &team.id)))
             .collect();
         let mut taken: BTreeSet<_> = state
             .rosters
@@ -997,7 +997,7 @@ impl Strategy for Baseline {
                 (context.value_prepared().projected_total(player).zip(baseline.and_then(|b| b.points)).map(|(p,b)| p-b), "Difference from the best same-position survivor under the board’s explicit waiting scenario; a surviving leader scores zero.".into())
             }
             Self::RosterGain => {
-                let roster = roster_ids(state, context.team);
+                let roster = active_roster_ids(state, context.team);
                 if roster.iter().any(|id| id == player) {
                     (Some(0.0), "Already on this roster.".into())
                 } else if context.value_prepared().projected_total(player).is_none() {
@@ -1746,11 +1746,11 @@ pub fn player_analysis(state: &LeagueState, player: &str, query: &Query) -> Resu
     })
 }
 
-pub(crate) fn roster_ids(state: &LeagueState, team: &str) -> Vec<String> {
+pub(crate) fn active_roster_ids(state: &LeagueState, team: &str) -> Vec<String> {
     state
         .rosters
         .iter()
-        .filter(|entry| entry.team_id == team)
+        .filter(|entry| entry.team_id == team && !entry.reserve)
         .map(|entry| entry.player_id.clone())
         .collect()
 }
@@ -1762,7 +1762,17 @@ pub fn optimize_lineup(
     query: &Query,
     week: u8,
 ) -> Result<LineupEvaluation> {
-    optimize_lineup_prepared(state, roster, &PreparedAnalysis::new(state, query), week)
+    let active: Vec<_> = roster
+        .iter()
+        .filter(|id| {
+            !state
+                .rosters
+                .iter()
+                .any(|entry| entry.player_id == **id && entry.reserve)
+        })
+        .cloned()
+        .collect();
+    optimize_lineup_prepared(state, &active, &PreparedAnalysis::new(state, query), week)
 }
 
 pub(crate) fn optimize_lineup_prepared(
@@ -1850,10 +1860,12 @@ pub fn team_analysis(state: &LeagueState, team: &str, query: &Query) -> Result<T
         .map(|_| crate::inseason::scoring_ready_state(state, query));
     let state = reliable.as_ref().unwrap_or(state);
     require_team(state, team)?;
-    let roster = roster_ids(state, team);
-    let players: Vec<_> = roster
+    let roster = active_roster_ids(state, team);
+    let players: Vec<_> = state
+        .rosters
         .iter()
-        .map(|player| player_analysis(state, player, query))
+        .filter(|entry| entry.team_id == team)
+        .map(|entry| player_analysis(state, &entry.player_id, query))
         .collect::<Result<_>>()?;
     let prepared = PreparedAnalysis::new(state, query);
     let lineups: Vec<_> = prepared
@@ -2309,7 +2321,7 @@ pub fn waiver_candidates_with_strategy(
         .iter()
         .find(|model| model.id == strategy)
         .ok_or_else(|| Error::Invalid(format!("unknown strategy: {strategy}")))?;
-    let before = roster_ids(state, team);
+    let before = active_roster_ids(state, team);
     let prepared = PreparedAnalysis::new(state, query);
     let primary_roster = PreparedRoster::new(state, team, &primary.prepared)?;
     let before_points = utility_prepared(state, &before, &prepared)?;
@@ -2391,6 +2403,14 @@ fn evaluate_trade_prepared(
             "trade requires at least one transfer".into(),
         ));
     }
+    if transfers.iter().any(|transfer| {
+        state
+            .rosters
+            .iter()
+            .any(|entry| entry.player_id == transfer.player && entry.reserve)
+    }) {
+        return Err(Error::Invalid("Reserve-player trade analysis requires a separate activation scenario; reserve assets are not projected active starters".into()));
+    }
     let mut seen = BTreeSet::new();
     let mut affected = BTreeSet::new();
     for transfer in transfers {
@@ -2417,7 +2437,7 @@ fn evaluate_trade_prepared(
     }
     let mut teams = Vec::new();
     for team in affected {
-        let before = roster_ids(state, &team);
+        let before = active_roster_ids(state, &team);
         let mut after: Vec<_> = before
             .iter()
             .filter(|player| {
@@ -2631,7 +2651,7 @@ pub fn search_trades_with_strategy(
     results.truncate(limit.min(100));
     for result in &mut results {
         for team in &mut result.teams {
-            let before = roster_ids(state, &team.team_id);
+            let before = active_roster_ids(state, &team.team_id);
             let mut after: Vec<_> = before
                 .iter()
                 .filter(|player| {
@@ -2657,7 +2677,7 @@ pub fn search_trades_with_strategy(
 }
 
 fn trade_candidates(state: &LeagueState, team: &str, prepared: &PreparedAnalysis) -> Vec<String> {
-    let mut players = roster_ids(state, team);
+    let mut players = active_roster_ids(state, team);
     players.sort_by(|left, right| {
         prepared
             .projected_total(right)
@@ -2731,7 +2751,7 @@ pub fn opponent_profile(db: &Database, team: &str, query: &Query) -> Result<Oppo
         };
         let context = StrategyContext::new(&before, team, &decision_query)?;
         let options: Vec<_> = if action == "drop" {
-            roster_ids(&before, team)
+            active_roster_ids(&before, team)
         } else {
             before
                 .players

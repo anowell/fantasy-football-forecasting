@@ -65,6 +65,7 @@ fn main() -> Result<()> {
     }
     for index in 0..(teams * 10).min(players) {
         db.state.rosters.push(RosterEntry {
+            reserve: false,
             player_id: format!("demo-{index:04}"),
             team_id: db.state.config.teams[index / 10].id.clone(),
             slot: None,

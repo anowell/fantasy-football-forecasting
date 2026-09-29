@@ -16,6 +16,7 @@ import urllib.request
 
 from import_espn import BASE, cached_json, crosswalk
 from import_nflverse import source as roster_source
+from espn_scoring import audit_scoring
 
 VIEWS = ("mTeam", "mRoster", "mSettings", "mMatchup", "mStandings")
 SLOTS = {0: "QB", 2: "RB", 3: "RB/WR", 4: "WR", 5: "WR/TE", 6: "TE",
@@ -225,8 +226,6 @@ def reconciliation(snapshot, state):
         raise ValueError("ESPN teams do not match local teams; supply a reviewed bijective --team-map")
     if config.get("my_team") != snapshot["my_team"]:
         raise ValueError("ESPN selected team does not match the local selected team")
-    if any(entry["status"] == "reserve" for entry in snapshot["rosters"]):
-        raise ValueError("ESPN reserve players require local reserve support before applying")
     slots, available = {}, list(config["starters"])
     for key, count in sorted(snapshot["settings"]["rosterSettings"]["lineupSlotCounts"].items(), key=lambda item: int(item[0])):
         provider_slot = int(key)
@@ -242,10 +241,13 @@ def reconciliation(snapshot, state):
         raise ValueError("Local starting slots exceed ESPN settings")
     if config["bench_slots"] != snapshot["settings"]["rosterSettings"]["lineupSlotCounts"].get("20", 0):
         raise ValueError("Local bench capacity differs from ESPN settings")
+    if config.get("reserve_slots", 0) != snapshot["settings"]["rosterSettings"]["lineupSlotCounts"].get("21", 0):
+        raise ValueError("Local reserve capacity differs from ESPN settings")
     desired = {entry["player_id"]: {"player_id": entry["player_id"], "team_id": entry["team_id"],
-                                   "slot": slots.get(entry["slot"])} for entry in snapshot["rosters"]}
+                                   "slot": slots.get(entry["slot"]), "reserve": entry["status"] == "reserve"}
+               for entry in snapshot["rosters"]}
     current = {entry["player_id"]: entry for entry in state["rosters"]}
-    drops, adds, moves = [], [], []
+    drops, adds, reserves, moves = [], [], [], []
     for identity, entry in sorted(current.items()):
         if identity not in desired or entry["team_id"] != desired[identity]["team_id"]:
             drops.append({"action": "drop", "team": entry["team_id"], "player": identity})
@@ -254,9 +256,15 @@ def reconciliation(snapshot, state):
         if before is None or before["team_id"] != entry["team_id"]:
             adds.append({"action": "add", "team": entry["team_id"], "player": identity,
                          "slot": entry["slot"], "source": "ESPN roster observation"})
-        elif before.get("slot") != entry["slot"]:
-            moves.append({"action": "set_slot", "team": entry["team_id"], "player": identity, "slot": entry["slot"]})
-    actions = drops + adds + moves
+            if entry["reserve"]:
+                reserves.append({"action": "set_reserve", "team": entry["team_id"], "player": identity, "reserve": True})
+        else:
+            was_reserved = before.get("reserve", False)
+            if was_reserved != entry["reserve"]:
+                reserves.append({"action": "set_reserve", "team": entry["team_id"], "player": identity, "reserve": entry["reserve"]})
+            if not entry["reserve"] and before.get("slot") != entry["slot"]:
+                moves.append({"action": "set_slot", "team": entry["team_id"], "player": identity, "slot": entry["slot"]})
+    actions = drops + adds + reserves + moves
     if len(actions) > 100:
         raise ValueError("Roster sync exceeds the atomic 100-operation batch limit; nothing applied")
     return {"id": "espn-sync-" + digest({"snapshot": snapshot["semantic_sha256"],
@@ -358,6 +366,7 @@ def main():
         atomic_json(args.output, snapshot)
         status = "unchanged" if unchanged else "ready_for_review"
         changes, revision = None, None
+        state = data.get("state", data)
         if args.apply or args.command_output:
             state = local_api(args.api_url, "/api/snapshot") if args.apply else data.get("state", data)
             command = reconciliation(snapshot, state)
@@ -368,8 +377,11 @@ def main():
                 result = local_api(args.api_url, "/api/commands", command) if changes else state
                 revision = result["revision"]
                 status = "synced" if changes else "unchanged"
+        scoring = audit_scoring(state["config"], snapshot)
         print(json.dumps({"status": status, "output": str(args.output), "changes": changes, "revision": revision,
                           "teams": len(snapshot["teams"]), "roster_entries": len(snapshot["rosters"]),
+                          "scoring_period_id": snapshot["scoring_period_id"], "scoring": scoring,
+                          "warnings": scoring["warnings"],
                           "observed_at": snapshot["observed_at"], "elapsed_ms": (time.perf_counter() - started) * 1000,
                           "max_rss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}))
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:

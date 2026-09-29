@@ -348,3 +348,42 @@ fn repairs_survive_persistence_and_replay_and_retries_do_not_shift_twice() {
     store::Store::new(&path).initialize(db.clone()).unwrap();
     assert_eq!(store::Store::new(path).read().unwrap(), db);
 }
+
+#[test]
+fn correcting_a_reserved_draft_pick_preserves_reserve_placement_and_replay() {
+    let mut db = setup(true);
+    let mut config = db.state.config.clone();
+    config.reserve_slots = 1;
+    config.draft_locked = false;
+    run(&mut db, "allow-reserve", Action::Configure { config }, 20).unwrap();
+    run(
+        &mut db,
+        "reserve",
+        Action::SetReserve {
+            team: "a".into(),
+            player: "p1".into(),
+            reserve: true,
+        },
+        21,
+    )
+    .unwrap();
+    let acquired_at = entry(&db.state, "p1").acquired_at;
+    run(
+        &mut db,
+        "correct-reserved-pick",
+        Action::CorrectPick {
+            pick: 7,
+            team: "a".into(),
+            player: "p1".into(),
+        },
+        22,
+    )
+    .unwrap();
+    let corrected = entry(&db.state, "p1");
+    assert!(corrected.reserve);
+    assert_eq!(corrected.slot, None);
+    assert_eq!(corrected.draft_pick, Some(7));
+    assert_eq!(corrected.acquired_at, acquired_at);
+    engine::validate_database(&db).unwrap();
+    assert_eq!(engine::snapshot(&db, 22).unwrap(), db.state);
+}

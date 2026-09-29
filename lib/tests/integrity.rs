@@ -299,6 +299,7 @@ fn initializing_dangling_roster_reference_is_rejected() {
     let path = dir.path().join("league.json");
     let mut db = setup();
     db.state.rosters.push(RosterEntry {
+        reserve: false,
         player_id: "missing".into(),
         team_id: "a".into(),
         slot: Some("rb".into()),

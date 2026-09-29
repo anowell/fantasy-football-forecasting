@@ -77,6 +77,7 @@ pub struct LeagueConfig {
     pub my_team: Option<String>,
     pub starters: Vec<Slot>,
     pub bench_slots: usize,
+    pub reserve_slots: usize,
     pub scoring: Scoring,
     pub strategies: Vec<String>,
     pub projection_columns: Option<Vec<String>>,
@@ -119,6 +120,7 @@ impl Default for LeagueConfig {
             })
             .collect(),
             bench_slots: 6,
+            reserve_slots: 0,
             scoring: Scoring::default(),
             strategies: vec!["projected".into(), "vor".into(), "roster_marginal".into()],
             projection_columns: None,
@@ -228,6 +230,8 @@ impl Evidence {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RosterEntry {
+    #[serde(default)]
+    pub reserve: bool,
     pub player_id: String,
     pub team_id: String,
     pub slot: Option<String>,
@@ -316,6 +320,11 @@ pub enum Action {
     Drop {
         team: String,
         player: String,
+    },
+    SetReserve {
+        team: String,
+        player: String,
+        reserve: bool,
     },
     SetSlot {
         team: String,

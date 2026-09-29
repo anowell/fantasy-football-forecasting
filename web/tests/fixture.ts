@@ -94,6 +94,7 @@ export const fixture = (): LeagueState => ({
       { id: 'flex', positions: ['RB', 'WR', 'TE'] },
     ],
     bench_slots: 4,
+    reserve_slots: 0,
     scoring: scoringPreset('ppr'),
     strategies: ['projected', 'vor'],
     projection_columns: null,
@@ -224,13 +225,14 @@ export async function mock(page: Page, initial = fixture(), options: { compact?:
         json: {
           team_id: team,
           players: snapshot.rosters
-            .filter((r) => r.team_id === team)
+            .filter((r) => r.team_id === team && !r.reserve)
             .map((r) => ({
               player: snapshot.players[r.player_id],
               team_id: team,
               source: r.source,
               acquired_at: r.acquired_at,
               draft_pick: r.draft_pick,
+              reserve: false,
               projected_points: 25,
               actual_points: null,
               recent_points: 20,

@@ -27,6 +27,7 @@ export interface LeagueConfig {
   my_team: string | null;
   starters: Slot[];
   bench_slots: number;
+  reserve_slots: number;
   scoring: Record<string, number>;
   strategies: string[];
   vor_baseline: 'last_starter' | 'waiver';
@@ -62,6 +63,7 @@ export interface Evidence {
   opportunity: number | null;
 }
 export interface RosterEntry {
+  reserve: boolean;
   player_id: string;
   team_id: string;
   slot: string | null;
@@ -102,6 +104,7 @@ export type Action =
   | { action: 'add'; team: string; player: string; slot: string | null; source: string }
   | { action: 'drop'; team: string; player: string }
   | { action: 'set_slot'; team: string; player: string; slot: string | null }
+  | { action: 'set_reserve'; team: string; player: string; reserve: boolean }
   | { action: 'trade'; transfers: Transfer[] }
   | { action: 'draft'; team: string; player: string; pick: number | null }
   | { action: 'correct_pick'; pick: number; team: string; player: string }

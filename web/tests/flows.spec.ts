@@ -196,6 +196,7 @@ test('roster management changes slots and preserves transaction provenance', asy
       acquired_at: 1788652800,
       source: 'draft',
       draft_pick: 1,
+      reserve: false,
     },
   ];
   const h = await mock(page, initial);
@@ -219,6 +220,7 @@ test('waiver replacement is one atomic command', async ({ page }) => {
       acquired_at: 1788652800,
       source: 'draft',
       draft_pick: 1,
+      reserve: false,
     },
   ];
   const h = await mock(page, initial);
@@ -238,6 +240,7 @@ test('trade builder compares both sides before recording', async ({ page }) => {
       acquired_at: 1788652800,
       source: 'draft',
       draft_pick: 1,
+      reserve: false,
     },
     {
       player_id: 'maye',
@@ -246,6 +249,7 @@ test('trade builder compares both sides before recording', async ({ page }) => {
       acquired_at: 1788652800,
       source: 'draft',
       draft_pick: 2,
+      reserve: false,
     },
   ];
   const h = await mock(page, initial);

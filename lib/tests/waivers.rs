@@ -27,6 +27,7 @@ fn fixture(rows: &[(&str, &str, bool, f64, f64)]) -> LeagueState {
         );
         if *rostered {
             state.rosters.push(RosterEntry {
+                reserve: false,
                 player_id: (*id).into(),
                 team_id: "a".into(),
                 slot: None,

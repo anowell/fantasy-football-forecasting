@@ -269,7 +269,7 @@ pub fn waiver_outlook(
         return Err(Error::Invalid("limit must be in 1..=1000".into()));
     }
     let (mean, scenario, excluded) = prepare(state, query, options);
-    let before = roster_ids(state, team);
+    let before = active_roster_ids(state, team);
     let mean_roster = PreparedRoster::new(state, team, &mean)?;
     let scenario_roster = PreparedRoster::new(state, team, &scenario)?;
     let mean_summaries = summaries(&mean_roster, state.config.starters.len());
