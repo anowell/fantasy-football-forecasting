@@ -68,3 +68,6 @@ breakout-research python="python3" mode="--offline":
 
 breakout-check python="python3":
     {{python}} -m unittest discover -s scripts/breakout -p 'test_*.py'
+
+sync-espn store="data/league.json" map="data/league.espn-team-map.json":
+    python3 scripts/sync_espn.py --players "{{store}}" --team-map "{{map}}" --apply

@@ -61,6 +61,7 @@ pub fn sized_database(teams: usize, players: usize) -> Database {
         let id = format!("demo-{i:04}");
         let position = positions[i % positions.len()];
         imported.push(Player {
+            status_week: None,
             id: id.clone(),
             name: format!(
                 "{} {} {}",
@@ -104,6 +105,7 @@ pub fn sized_database(teams: usize, players: usize) -> Database {
                 },
             };
             evidence.push(Evidence {
+                withdrawn: false,
                 scoring_fingerprint: None,
                 unavailable_stats: vec![],
                 estimated_stats: Vec::new(),

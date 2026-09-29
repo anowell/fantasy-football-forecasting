@@ -14,16 +14,26 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+mod espn_sync;
 pub mod markets;
 
 #[derive(Clone)]
 struct App {
     path: PathBuf,
+    local_url: String,
 }
 
 pub fn router(path: impl Into<PathBuf>) -> Router {
+    router_at(path, "http://127.0.0.1:3001".into())
+}
+
+pub fn router_at(path: impl Into<PathBuf>, local_url: String) -> Router {
     Router::new()
         .route("/api/snapshot", get(snapshot))
+        .route(
+            "/api/sync/espn",
+            get(espn_sync::status).post(espn_sync::refresh),
+        )
         .route("/api/events", get(events))
         .route("/api/export", get(export))
         .route("/api/search", get(search))
@@ -34,6 +44,7 @@ pub fn router(path: impl Into<PathBuf>) -> Router {
         .route("/api/analysis/board", get(board))
         .route("/api/analysis/view", get(view))
         .route("/api/analysis/team", get(team))
+        .route("/api/analysis/decisions", get(decisions))
         .route("/api/analysis/player", get(player))
         .route("/api/analysis/waivers", get(waivers))
         .route("/api/analysis/markets", get(markets::get_markets))
@@ -50,7 +61,10 @@ pub fn router(path: impl Into<PathBuf>) -> Router {
                 "Unknown API operation".into(),
             )
         })
-        .with_state(App { path: path.into() })
+        .with_state(App {
+            path: path.into(),
+            local_url,
+        })
 }
 
 struct ApiError(StatusCode, &'static str, String);
@@ -193,6 +207,7 @@ read_handler!(sources);
 read_handler!(board);
 read_handler!(view);
 read_handler!(team);
+read_handler!(decisions);
 read_handler!(player);
 read_handler!(waivers);
 read_handler!(trades);
@@ -597,6 +612,7 @@ mod tests {
         let players = ["one", "two"]
             .into_iter()
             .map(|id| fff::Player {
+                status_week: None,
                 id: id.into(),
                 name: id.into(),
                 nfl_team: "SEA".into(),

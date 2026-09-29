@@ -15,6 +15,7 @@ fn fixture(rows: &[(&str, &str, bool, f64, f64)]) -> LeagueState {
         state.players.insert(
             (*id).into(),
             Player {
+                status_week: None,
                 id: (*id).into(),
                 name: (*id).into(),
                 nfl_team: "TEST".into(),
@@ -36,6 +37,7 @@ fn fixture(rows: &[(&str, &str, bool, f64, f64)]) -> LeagueState {
         }
         for (week, points) in [(1, first), (2, second)] {
             state.evidence.push(Evidence {
+                withdrawn: false,
                 player_id: (*id).into(),
                 season: 2026,
                 week: Some(week),

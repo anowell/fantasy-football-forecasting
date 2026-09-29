@@ -26,6 +26,7 @@ fn add(state: &mut LeagueState, id: &str, position: &str, points: f64) {
     state.players.insert(
         id.into(),
         Player {
+            status_week: None,
             id: id.into(),
             name: id.into(),
             position: position.into(),
@@ -36,6 +37,7 @@ fn add(state: &mut LeagueState, id: &str, position: &str, points: f64) {
         },
     );
     state.evidence.push(Evidence {
+        withdrawn: false,
         player_id: id.into(),
         season: 2026,
         week: Some(1),

@@ -6,7 +6,11 @@
   import PlayerName from '$lib/PlayerName.svelte';
   import Evidence from '$lib/Evidence.svelte';
   import MarketContext from '$lib/MarketContext.svelte';
-  let week = $state('1');
+  import InSeasonDecisions from '$lib/InSeasonDecisions.svelte';
+  import EspnSync from '$lib/EspnSync.svelte';
+  let window = $state('auto');
+  let automaticWeek = $state<string | null>(null);
+  const week = $derived(window === 'auto' ? automaticWeek : window);
   let selected = $state('');
   let reports = $state<TeamAnalysis[]>([]);
   let error = $state('');
@@ -21,6 +25,7 @@
     const season = snapshot.config.season;
     const currentWeek = week;
     const teams = snapshot.config.teams;
+    if (currentWeek === null) return;
     let live = true;
     loading = true;
     Promise.all(
@@ -47,7 +52,7 @@
   async function loadProfile() {
     try {
       profile = await league.get<OpponentProfile>(
-        `/api/analysis/opponent?${queryString(snapshot.config.season, week, team)}`,
+        `/api/analysis/opponent?${queryString(snapshot.config.season, week ?? '', team)}`,
       );
     } catch (e) {
       error = String(e);
@@ -62,8 +67,8 @@
     <p style="margin:0">Find roster strengths, gaps, and the next useful move.</p>
   </div>
   <label
-    >Time window<select bind:value={week}
-      ><option value="">Season</option
+    >Time window<select bind:value={window}
+      ><option value="auto">Upcoming decision week</option><option value="">Season</option
       >{#each Array.from({ length: 18 }, (_, i) => i + 1) as w}<option value={String(w)}
           >Week {w}</option
         >{/each}</select
@@ -71,6 +76,25 @@
   >
 </div>
 {#if error}<p class="amber">{error}</p>{/if}
+<EspnSync />
+<div class="toolbar section-gap" style="margin-bottom:20px">
+  {#each snapshot.config.teams as t}<button
+      class:active={team === t.id}
+      onclick={() => {
+        selected = t.id;
+        profile = null;
+        detail = null;
+      }}>{t.name}</button
+    >{/each}
+</div>
+{#if window !== ''}
+  <InSeasonDecisions
+    season={snapshot.config.season}
+    week={window === 'auto' ? undefined : Number(window)}
+    {team}
+    onweek={(resolved) => (automaticWeek = String(resolved))}
+  />
+{/if}
 <section class="panel">
   <div class="panel-head">
     <h2>League comparison</h2>
@@ -83,9 +107,13 @@
     <table>
       <thead
         ><tr
-          ><th>Team</th><th class="num">Starting projection</th><th class="num"
-            >Roster projection</th
-          ><th class="num">Actual roster points</th><th>Attention</th></tr
+          ><th>Team</th><th class="num"
+            >{reports.some((r) => r.lineups.some((lineup) => !lineup.complete))
+              ? 'Known starter subtotal'
+              : 'Starting projection'}</th
+          ><th class="num">Roster projection</th><th class="num">Actual roster points</th><th
+            >Attention</th
+          ></tr
         ></thead
       ><tbody
         >{#each reports.toSorted((a, b) => (b.season_total_starting_points ?? b.projected_starting_points) - (a.season_total_starting_points ?? a.projected_starting_points)) as r}<tr
@@ -114,22 +142,14 @@
     </table>
   </div>
 </section>
-<div class="toolbar section-gap" style="margin-bottom:20px">
-  {#each snapshot.config.teams as t}<button
-      class:active={team === t.id}
-      onclick={() => {
-        selected = t.id;
-        profile = null;
-        detail = null;
-      }}>{t.name}</button
-    >{/each}
-</div>
 {#if report}<div class="metrics">
     <div class="metric">
       <div class="metric-label">
         {report.season_total_starting_points != null
           ? 'SEASON STARTING ESTIMATE'
-          : 'FEASIBLE STARTING POINTS'}
+          : report.lineups.some((lineup) => !lineup.complete)
+            ? 'KNOWN STARTER SUBTOTAL'
+            : 'FEASIBLE STARTING POINTS'}
       </div>
       <div class="metric-value">
         {number(report.season_total_starting_points ?? report.projected_starting_points)}

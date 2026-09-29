@@ -3,6 +3,7 @@ export interface Team {
   name: string;
 }
 export interface Player {
+  status_week?: number | null;
   id: string;
   name: string;
   nfl_team: string;
@@ -45,6 +46,7 @@ export interface LeagueConfig {
   rival_team: string | null;
 }
 export interface Evidence {
+  withdrawn?: boolean;
   estimated_stats?: string[];
   unavailable_stats?: string[];
   scoring_fingerprint?: string;

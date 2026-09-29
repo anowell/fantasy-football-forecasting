@@ -268,8 +268,11 @@ test('team comparison shows unknown outcomes without fabricated zeros', async ({
   await mock(page);
   await page.goto('/teams');
   await expect(page.getByRole('heading', { name: 'League comparison' })).toBeVisible();
-  await expect(page.locator('tbody tr').first()).toContainText('25.0');
-  await expect(page.locator('tbody tr').first()).toContainText('—');
+  const comparison = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'League comparison' }) });
+  await expect(comparison.locator('tbody tr').first()).toContainText('25.0');
+  await expect(comparison.locator('tbody tr').first()).toContainText('—');
   await page.getByRole('button', { name: 'Foxes', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Foxes', exact: true })).toBeVisible();
 });

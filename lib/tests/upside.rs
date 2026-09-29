@@ -25,6 +25,7 @@ fn add(state: &mut LeagueState, player: &str, source: &str, week: Option<u8>, po
         .players
         .entry(player.into())
         .or_insert_with(|| Player {
+            status_week: None,
             id: player.into(),
             name: player.into(),
             position: "RB".into(),
@@ -34,6 +35,7 @@ fn add(state: &mut LeagueState, player: &str, source: &str, week: Option<u8>, po
             status: "active".into(),
         });
     state.evidence.push(Evidence {
+        withdrawn: false,
         player_id: player.into(),
         season: 2026,
         week,

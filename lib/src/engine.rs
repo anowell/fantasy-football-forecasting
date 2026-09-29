@@ -420,6 +420,12 @@ fn apply_action(
                         "Imported players need unique canonical IDs, names and positions",
                     ));
                 }
+                if player
+                    .status_week
+                    .is_some_and(|week| !(1..=22).contains(&week))
+                {
+                    return Err(invalid("Player status week must be between 1 and 22"));
+                }
                 if player.bye_week.is_some_and(|w| !(1..=18).contains(&w)) {
                     return Err(invalid("Bye week must be between 1 and 18"));
                 }
@@ -466,17 +472,18 @@ fn apply_action(
                         "Evidence requires season 1900–2200, week 1–22, source, and known_at >= effective_at",
                     ));
                 }
-                if item.points.is_some() == item.stats.is_some() {
+                if !item.withdrawn && item.points.is_some() == item.stats.is_some() {
                     return Err(invalid(
                         "Supply exactly one of stats or league-scored points for each evidence row",
                     ));
                 }
-                if !item
-                    .stats
-                    .as_ref()
-                    .map(|s| state.config.scoring.score(s))
-                    .or(item.points)
-                    .is_some_and(f64::is_finite)
+                if !item.withdrawn
+                    && !item
+                        .stats
+                        .as_ref()
+                        .map(|s| state.config.scoring.score(s))
+                        .or(item.points)
+                        .is_some_and(f64::is_finite)
                     || item.opportunity.is_some_and(|p| !p.is_finite())
                 {
                     return Err(invalid("Evidence values must be finite"));
@@ -907,6 +914,9 @@ pub fn validate_database(db: &Database) -> Result<()> {
             || player.name.trim().is_empty()
             || player.position.trim().is_empty()
             || player
+                .status_week
+                .is_some_and(|week| !(1..=22).contains(&week))
+            || player
                 .bye_week
                 .is_some_and(|week| !(1..=18).contains(&week))
         {
@@ -955,13 +965,14 @@ pub fn validate_database(db: &Database) -> Result<()> {
             || evidence.week.is_none() && matches!(evidence.kind, EvidenceKind::Actual)
             || evidence.source.trim().is_empty()
             || evidence.known_at < evidence.effective_at
-            || evidence.points.is_some() == evidence.stats.is_some()
-            || !evidence
-                .stats
-                .as_ref()
-                .map(|s| state.config.scoring.score(s))
-                .or(evidence.points)
-                .is_some_and(f64::is_finite)
+            || !evidence.withdrawn && evidence.points.is_some() == evidence.stats.is_some()
+            || !evidence.withdrawn
+                && !evidence
+                    .stats
+                    .as_ref()
+                    .map(|s| state.config.scoring.score(s))
+                    .or(evidence.points)
+                    .is_some_and(f64::is_finite)
             || evidence.opportunity.is_some_and(|p| !p.is_finite())
         {
             return Err(invalid(
@@ -1016,6 +1027,18 @@ pub fn team_search_aliases(team: &str) -> &'static str {
 }
 
 fn validate_estimates(evidence: &Evidence) -> Result<()> {
+    if evidence.withdrawn
+        && (evidence.kind != EvidenceKind::Projection
+            || evidence.points.is_some()
+            || evidence.stats.is_some()
+            || evidence.opportunity.is_some()
+            || !evidence.estimated_stats.is_empty()
+            || !evidence.unavailable_stats.is_empty())
+    {
+        return Err(invalid(
+            "Withdrawals must be projections without values or stat annotations",
+        ));
+    }
     if evidence.estimated_stats.is_empty() {
         return Ok(());
     }

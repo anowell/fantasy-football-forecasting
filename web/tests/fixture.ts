@@ -154,6 +154,18 @@ export async function mock(page: Page, initial = fixture(), options: { compact?:
       path = url.pathname;
     if (path === '/api/snapshot') return route.fulfill({ json: responseSnapshot() });
     if (path === '/api/strategies') return route.fulfill({ json: strategies });
+    if (path === '/api/analysis/decisions')
+      return route.fulfill({
+        json: {
+          season: 2026,
+          week: Number(url.searchParams.get('week') ?? 1),
+          as_of: 1788652800,
+          team: url.searchParams.get('team'),
+          revision: snapshot.revision,
+          warnings: [],
+          players: [],
+        },
+      });
     if (path === '/api/analysis/markets')
       return route.fulfill({
         json: {

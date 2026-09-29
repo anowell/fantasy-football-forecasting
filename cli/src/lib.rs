@@ -220,6 +220,9 @@ pub fn schema() -> Value {
             {"method":"GET","path":"/api/data/sources","query":["season","week","as_of"],"response":"SourceReport: revision, as_of, sources grouped by source/kind/season with weeks, players, records, earliest_known_at, latest_known_at, latest_effective_at. Omitted season includes all seasons. Counts include eligible revisions and unscoreable rows."},
             {"method":"GET","path":"/api/analysis/view","query":["season","week","as_of"]},
             {"method":"GET","path":"/api/analysis/board","query":["season","week","as_of","team","strategy","projection_source","sort","reference_scoring"]},
+            {"method":"GET","path":"/api/sync/espn","response":"Local ESPN sync status and last successful observation; credentials never returned"},
+            {"method":"POST","path":"/api/sync/espn","response":"Read-only ESPN fetch and atomic local roster reconciliation; private leagues need local ESPN_SWID/ESPN_S2"},
+            {"method":"GET","path":"/api/analysis/decisions","query":["season","week","as_of","team"]},
             {"method":"GET","path":"/api/analysis/team","query":["season","week","as_of","team"]},
             {"method":"GET","path":"/api/analysis/markets","query":["season","week"],"response":"Observed ESPN game markets: opening/latest totals, signed home spread, moneylines, implied game points, provider and fetch time. Five-minute cache, stale last-good data on failure; no projection adjustment or historical as_of support."},
             {"method":"GET","path":"/api/analysis/player","query":["season","week","as_of","player"]},
@@ -259,6 +262,7 @@ pub fn schema() -> Value {
         "unavailable_stats":"List StatLine field names the provider cannot supply. Analysis rejects scoring that needs unavailable components; missing data is not zero.",
         "estimated_stats":"Explicit partial projection estimates may list known zero-valued raw-stat fields in estimated_stats. Their omitted contributions are treated as zero and disclosed when the current scoring weight is nonzero. Actuals and supplied-point rows cannot use this flag. unavailable_stats remains a hard scoring block. Board player projected_estimated_stats lists local omissions; board estimated_stats lists omissions affecting replacement and lineup comparisons. Reference scoring has separate omission arrays.",
         "projection_horizons":"Evidence.week=null explicitly means a full-season projection; numeric weeks 1–22 remain weekly and actuals require a numeric week. Season queries prefer each player's latest seasonal row per source, otherwise sum that source's available weekly rows; seasonal rows are never added to their weekly rows or divided into fabricated weeks. If selected evidence includes season totals, all candidate lineup gains use one season-total starter proxy, not a weekly simulation. Weekly queries and replay ignore season totals. SourceProjection.horizon identifies season_total or weekly; season coverage counts are null, not zero. SourceSummary.season_total_records counts seasonal rows separately from its numeric weeks array.",
+        "withdrawn":"Projection withdrawals have withdrawn=true and no points, stats, opportunity or stat annotations. Latest withdrawal suppresses older rows for that source/player/horizon; historical cutoffs still see the earlier forecast.",
         "source_summary":"fff data sources [--season YEAR] [--week WEEK] [--as-of UNIX]. known_at records evidence availability/import time; effective_at records projection issue/valid-from time or actual observation time. Both must be at or before the cutoff. Player counts are distinct; record counts include revisions. Timestamps do not imply a provider publication date.",
         "bonus_counts":"Bonus fields are explicit counts for actuals and expected counts/probabilities for projections. Never apply yardage thresholds to mean projected yards. Long-TD counts use inclusive league thresholds.",
         "raw_quickstart":{"export":"fff --json data export > league.json","duckdb":"SELECT p.key AS player_id, p.value FROM read_json_auto('league.json', maximum_object_size=268435456) AS db, LATERAL json_each(to_json(db.state.players)) AS p;","keys":{"players":"canonical provider ID","evidence":"player_id + season + week + kind + source + known_at","events":"revision, unique command id"},"time":"All times are Unix UTC seconds. known_at is when evidence was available; projection effective_at is its issue/valid-from time, not future kickoff. Actual effective_at is the observed event time. Exported corrected actuals do not prove historical availability.","points":"points must already use this league's scoring. Prefer stats for rescoring; never import ranking/ECR as points."}
@@ -388,6 +392,11 @@ pub fn read_operation(
             }
             serde_json::to_value(board)?
         }
+        "decisions" => serde_json::to_value(fff::inseason::decisions(
+            &state,
+            params.team(&state)?,
+            &query,
+        )?)?,
         "team" => serde_json::to_value(fff::analysis::team_analysis(
             &state,
             params.team(&state)?,

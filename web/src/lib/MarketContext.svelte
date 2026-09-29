@@ -77,13 +77,16 @@
 
 <section class="panel section-gap market-context" aria-labelledby="markets-title">
   <div class="panel-head">
-    <h2 id="markets-title">Market context · Week {week}</h2>
+    <h2 id="markets-title">No validated market adjustment</h2>
     <button disabled={loading} onclick={() => request++}
       >{loading ? 'Loading…' : error ? 'Retry markets' : 'Refresh markets'}</button
     >
   </div>
   <div class="panel-body stack">
-    <p>Market context; no automatic projection adjustment.</p>
+    <p>
+      Game lines do not establish a player edge. A fantasy adjustment needs matched, priced player
+      props and a model validated against weekly expert forecasts.
+    </p>
     {#if loading}
       <p class="muted" role="status">Loading game markets…</p>
     {:else if error}
@@ -94,92 +97,98 @@
         {new Date(markets.fetched_at * 1000).toLocaleString()} · {season}
         · Opening → latest available · Refresh cached for 5 minutes
       </small>
-      {#if games.length}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll this table horizontally.) -->
-        <div class="market-table" role="region" aria-label="Roster game markets" tabindex="0">
-          <table>
-            <thead
-              ><tr
-                ><th>Game</th><th>Total</th><th>Home spread</th><th>Team implied points</th><th
-                  >Details</th
-                ></tr
-              ></thead
-            >
-            <tbody>
-              {#each games as game (game.game_id)}
-                <tr>
-                  <td
-                    ><strong>{game.away} @ {game.home}</strong><small
-                      >{new Date(game.kickoff).toLocaleString(undefined, {
-                        month: 'short',
-                        day: 'numeric',
-                        hour: 'numeric',
-                        minute: '2-digit',
-                      })}</small
-                    ><small
-                      >{game.status
-                        .replace('STATUS_', '')
-                        .replaceAll('_', ' ')
-                        .toLowerCase()}</small
-                    ></td
-                  >
-                  <td
-                    >{points(game.opening.total)} → <strong>{points(game.latest.total)}</strong></td
-                  >
-                  <td
-                    >{game.home}
-                    {signed(game.opening.home_spread)} →
-                    <strong>{signed(game.latest.home_spread)}</strong></td
-                  >
-                  <td>
-                    <span
-                      >{game.away}
-                      {points(game.opening.away_implied_points)} →
-                      <strong>{points(game.latest.away_implied_points)}</strong></span
-                    >
-                    <span
-                      >{game.home}
-                      {points(game.opening.home_implied_points)} →
-                      <strong>{points(game.latest.home_implied_points)}</strong></span
-                    >
-                  </td>
-                  <td
-                    ><details>
-                      <summary aria-label={`Market details for ${game.away} at ${game.home}`}
-                        >Source & moneyline</summary
-                      >
-                      <p>
-                        {game.provider ?? 'Provider unavailable'} via ESPN · {game.status
+      <details class="game-context">
+        <summary>Game market context · Week {week} · {games.length} roster games</summary>
+        {#if games.length}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll this table horizontally.) -->
+          <div class="market-table" role="region" aria-label="Roster game markets" tabindex="0">
+            <table>
+              <thead
+                ><tr
+                  ><th>Game</th><th>Total</th><th>Home spread</th><th>Team implied points</th><th
+                    >Details</th
+                  ></tr
+                ></thead
+              >
+              <tbody>
+                {#each games as game (game.game_id)}
+                  <tr>
+                    <td
+                      ><strong>{game.away} @ {game.home}</strong><small
+                        >{new Date(game.kickoff).toLocaleString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}</small
+                      ><small
+                        >{game.status
                           .replace('STATUS_', '')
-                          .toLowerCase()}
-                      </p>
-                      <p>
-                        Moneyline (American): {game.away}
-                        {signed(game.opening.away_moneyline)} → {signed(
-                          game.latest.away_moneyline,
-                        )}; {game.home}
-                        {signed(game.opening.home_moneyline)} → {signed(game.latest.home_moneyline)}
-                      </p>
-                      <p>
-                        Provider update: {game.provider_updated_at
-                          ? new Date(game.provider_updated_at * 1000).toLocaleString()
-                          : 'unavailable'}
-                      </p>
-                      {#each game.warnings as warning}<p class="amber">{warning}</p>{/each}
-                    </details></td
-                  >
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-        <small class="muted"
-          >Negative home spread favors the home team. Implied points are game scoring totals, not
-          fantasy points. Missing values appear as —.</small
-        >
-      {:else}
-        <p class="muted">Market data unavailable for this roster’s NFL teams in Week {week}.</p>
-      {/if}
+                          .replaceAll('_', ' ')
+                          .toLowerCase()}</small
+                      ></td
+                    >
+                    <td
+                      >{points(game.opening.total)} →
+                      <strong>{points(game.latest.total)}</strong></td
+                    >
+                    <td
+                      >{game.home}
+                      {signed(game.opening.home_spread)} →
+                      <strong>{signed(game.latest.home_spread)}</strong></td
+                    >
+                    <td>
+                      <span
+                        >{game.away}
+                        {points(game.opening.away_implied_points)} →
+                        <strong>{points(game.latest.away_implied_points)}</strong></span
+                      >
+                      <span
+                        >{game.home}
+                        {points(game.opening.home_implied_points)} →
+                        <strong>{points(game.latest.home_implied_points)}</strong></span
+                      >
+                    </td>
+                    <td
+                      ><details>
+                        <summary aria-label={`Market details for ${game.away} at ${game.home}`}
+                          >Source & moneyline</summary
+                        >
+                        <p>
+                          {game.provider ?? 'Provider unavailable'} via ESPN · {game.status
+                            .replace('STATUS_', '')
+                            .toLowerCase()}
+                        </p>
+                        <p>
+                          Moneyline (American): {game.away}
+                          {signed(game.opening.away_moneyline)} → {signed(
+                            game.latest.away_moneyline,
+                          )}; {game.home}
+                          {signed(game.opening.home_moneyline)} → {signed(
+                            game.latest.home_moneyline,
+                          )}
+                        </p>
+                        <p>
+                          Provider update: {game.provider_updated_at
+                            ? new Date(game.provider_updated_at * 1000).toLocaleString()
+                            : 'unavailable'}
+                        </p>
+                        {#each game.warnings as warning}<p class="amber">{warning}</p>{/each}
+                      </details></td
+                    >
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          <small class="muted"
+            >Negative home spread favors the home team. Implied points are game scoring totals, not
+            fantasy points. Missing values appear as —.</small
+          >
+        {:else}
+          <p class="muted">Market data unavailable for this roster’s NFL teams in Week {week}.</p>
+        {/if}
+      </details>
       <details>
         <summary>Source & timing</summary>
         <p>

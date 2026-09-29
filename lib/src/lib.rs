@@ -1,6 +1,7 @@
 pub mod analysis;
 pub mod demo;
 pub mod engine;
+pub mod inseason;
 pub mod model;
 pub mod rankings;
 pub mod replay;

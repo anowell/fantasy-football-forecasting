@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EspnSync from '$lib/EspnSync.svelte';
   import { league } from '$lib/league';
   import { matches } from '$lib/search';
   import PlayerName from '$lib/PlayerName.svelte';
@@ -23,6 +24,7 @@
   }
 </script>
 
+<EspnSync />
 <div class="page-heading">
   <div>
     <div class="eyebrow">LEAGUE OPERATIONS</div>

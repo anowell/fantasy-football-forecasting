@@ -2,6 +2,7 @@ use fff::{analysis::*, replay, *};
 
 fn player(id: &str, position: &str) -> Player {
     Player {
+        status_week: None,
         id: id.into(),
         name: id.into(),
         nfl_team: "TEST".into(),
@@ -14,6 +15,7 @@ fn player(id: &str, position: &str) -> Player {
 
 fn evidence(id: &str, week: u8, points: f64, kind: EvidenceKind, time: i64) -> Evidence {
     Evidence {
+        withdrawn: false,
         player_id: id.into(),
         season: 2026,
         week: Some(week),
@@ -1579,4 +1581,38 @@ fn selected_provider_columns_rescore_stats_report_coverage_and_control_analysis(
         .unwrap();
     assert_eq!(row.source_projections[1].points, Some(2.));
     assert_eq!(row.source_projections[1].expected_weeks, Some(1));
+}
+
+#[test]
+fn withdrawn_forecast_remains_unknown_without_resurrecting_previous_value() {
+    let mut state = fixture();
+    let mut withdrawn = evidence("rb", 2, 0., EvidenceKind::Projection, 5);
+    withdrawn.withdrawn = true;
+    withdrawn.points = None;
+    state.evidence.push(withdrawn);
+    assert_eq!(
+        player_analysis(&state, "rb", &query())
+            .unwrap()
+            .projected_points,
+        None
+    );
+    let before = Query {
+        as_of: 4,
+        ..query()
+    };
+    assert_eq!(
+        player_analysis(&state, "rb", &before)
+            .unwrap()
+            .projected_points,
+        Some(10.)
+    );
+    let mut other = evidence("rb", 2, 14., EvidenceKind::Projection, 2);
+    other.source = "another provider".into();
+    state.evidence.push(other);
+    assert_eq!(
+        player_analysis(&state, "rb", &query())
+            .unwrap()
+            .projected_points,
+        Some(14.)
+    );
 }

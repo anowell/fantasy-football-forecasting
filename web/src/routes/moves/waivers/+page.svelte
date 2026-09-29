@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EspnSync from '$lib/EspnSync.svelte';
   import { league } from '$lib/league';
   import { number, queryString } from '$lib/search';
   import type { WaiverCandidate, WaiverReport } from '$lib/analysis';
@@ -6,6 +7,10 @@
 
   let selected = $state('');
   let week = $state(1);
+  let manualWeek = $state(false);
+  let resolvingWeek = $state(true);
+  let coverWeek = $state(0);
+  let benchCover = $state<Record<string, { unavailable_player_id: string; gain: number }[]>>({});
   let endWeek = $state(17);
   let horizon = $state<'week' | 'remaining'>('week');
   let optimism = $state(0);
@@ -16,6 +21,35 @@
   let expanded = $state<string | null>(null);
   const snapshot = $derived($league.state!);
   const team = $derived(selected || snapshot.config.my_team || snapshot.config.teams[0]?.id || '');
+  $effect(() => {
+    const season = snapshot.config.season;
+    const selectedTeam = team;
+    const revision = snapshot.revision;
+    let active = true;
+    league
+      .get<{
+        week: number;
+        players?: {
+          player_id: string;
+          bench_cover: { unavailable_player_id: string; gain: number }[];
+        }[];
+      }>(`/api/analysis/decisions?season=${season}&team=${encodeURIComponent(selectedTeam)}`)
+      .then((result) => {
+        if (!active) return;
+        if (!manualWeek && Number.isInteger(result.week)) week = result.week;
+        coverWeek = result.week;
+        benchCover = Object.fromEntries(
+          (result.players ?? []).map((player) => [player.player_id, player.bench_cover ?? []]),
+        );
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) resolvingWeek = false;
+      });
+    return () => {
+      active = false;
+    };
+  });
   const throughWeek = $derived(Math.max(week, endWeek));
   const incomplete = $derived(
     report?.candidates.filter((candidate) => candidate.covered_weeks < candidate.total_weeks)
@@ -36,6 +70,7 @@
     !!report &&
       report.revision === snapshot.revision &&
       !loading &&
+      !resolvingWeek &&
       !error &&
       loadedQuery === query &&
       $league.pending.length === 0,
@@ -107,6 +142,7 @@
   {#if report && report.optimism > 0}<div class="baseline muted">{gain(mean)} consensus</div>{/if}
 {/snippet}
 
+<EspnSync />
 <div class="page-heading">
   <div>
     <div class="eyebrow">MIDSEASON MOVES</div>
@@ -126,7 +162,7 @@
       </select></label
     >
     <label
-      >Week<select aria-label="Waiver week" bind:value={week}>
+      >Week<select aria-label="Waiver week" bind:value={week} onchange={() => (manualWeek = true)}>
         {#each Array.from({ length: 18 }, (_, i) => i + 1) as w}<option value={w}>Week {w}</option
           >{/each}
       </select></label
@@ -217,7 +253,22 @@
                 onclick={() => (expanded = expanded === key ? null : key)}>Weekly impact</button
               >
             </td>
-            <td>{candidate.drop ? snapshot.players[candidate.drop]?.name : 'Open roster spot'}</td>
+            <td
+              >{candidate.drop ? snapshot.players[candidate.drop]?.name : 'Open roster spot'}
+              {#if candidate.drop && coverWeek === (report?.week ?? week) && benchCover[candidate.drop]?.length}
+                <details class="baseline">
+                  <summary>Bench cover at risk</summary>
+                  {#each benchCover[candidate.drop] as scenario}
+                    <p>
+                      If {snapshot.players[scenario.unavailable_player_id]?.name ??
+                        scenario.unavailable_player_id} is unavailable: {gain(scenario.gain)} points retained
+                      by this backup over the next roster option.
+                    </p>
+                  {/each}
+                  <p>Consensus injury scenario; not an expected gain or injury probability.</p>
+                </details>
+              {/if}
+            </td>
             <td class="num"
               >{@render points(candidate.this_week_gain, candidate.mean_this_week_gain)}</td
             >

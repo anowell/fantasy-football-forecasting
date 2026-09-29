@@ -44,6 +44,8 @@ enum Command {
         terms: Vec<String>,
     },
     Analyze {
+        #[arg(long, conflicts_with = "player")]
+        decisions: bool,
         #[arg(short, long, conflicts_with = "player")]
         team: Option<String>,
         #[arg(short, long)]
@@ -214,6 +216,7 @@ fn run(args: &Args) -> fff::Result<()> {
             fff_cli::read_operation(&db, "search", &params)?
         }
         Command::Analyze {
+            decisions,
             team,
             player,
             window,
@@ -223,7 +226,13 @@ fn run(args: &Args) -> fff::Result<()> {
             params.player = player.clone();
             fff_cli::read_operation(
                 &db,
-                if player.is_some() { "player" } else { "team" },
+                if *decisions {
+                    "decisions"
+                } else if player.is_some() {
+                    "player"
+                } else {
+                    "team"
+                },
                 &params,
             )?
         }

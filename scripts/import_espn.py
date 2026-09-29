@@ -9,6 +9,7 @@ import time
 import urllib.request
 
 from import_nflverse import source as roster_source
+from projection_refresh import withdrawals
 
 BASE = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons"
 SCHEMA_URL = "https://cdn1.espn.net/kona/2d26c1207d60-1.487/_next/static/commons/main-8f4fae007004824a918c.js"
@@ -178,6 +179,7 @@ def main():
     parser.add_argument("--season", type=int, default=2026)
     parser.add_argument("--week", type=int, action="append", help="Only this week; repeatable. Default: all 18 published weekly rows, excluding empty/byes.")
     parser.add_argument("--players", type=Path, default=Path("data/nflverse-import.json"), help="Existing import JSON or Database export; canonical metadata is never overwritten")
+    parser.add_argument("--previous-evidence", type=Path, help="Previous Database or import JSON for omitted-projection withdrawals; defaults to --players")
     parser.add_argument("--roster-cache", type=Path, default=Path("data/raw/nflverse"), help="Existing verified nflverse roster cache with ESPN-to-GSIS IDs")
     parser.add_argument("--cache", type=Path, default=Path("data/raw/espn"))
     parser.add_argument("--output", type=Path, default=Path("data/espn-import.json"))
@@ -207,7 +209,7 @@ def main():
     if not identities:
         raise ValueError("No ESPN IDs match the existing canonical pool")
     sources, evidence, absent, returned, position_differences = [roster_manifest, settings_manifest], [], [], set(), []
-    rankings, ignored_rank_formats = [], set()
+    rankings, ignored_rank_formats, scopes = [], set(), []
     ids = sorted(identities)
     for start in range(0, len(ids), 250):
         batch = ids[start:start + 250]
@@ -218,6 +220,7 @@ def main():
                                        f"{BASE}/{args.season}/players?view=kona_player_info&scoringPeriodId={weeks[0]}", filters, args.offline)
         sources.append(manifest)
         batch_ids = {key: identities[key] for key in batch}
+        scopes.append({"weeks": weeks, "player_ids": set(batch_ids.values()), "known_at": manifest["retrieved_at"]})
         records, missing = normalize(payload, batch_ids, players, args.season, weeks, manifest["retrieved_at"])
         evidence.extend(records)
         rankings.extend(normalize_rankings(payload, batch_ids, args.season, manifest["retrieved_at"]))
@@ -235,7 +238,8 @@ def main():
     rank_keys = {(row["player_id"], row["format"]) for row in rankings}
     if len(rank_keys) != len(rankings):
         raise ValueError("Multiple ESPN identities returned draft ranks for the same canonical player")
-    output = {"players": [], "evidence": evidence, "rankings": rankings}
+    removed = withdrawals(args.previous_evidence or args.players, evidence, "ESPN weekly projections", args.season, scopes)
+    output = {"players": [], "evidence": evidence + removed, "rankings": rankings}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     raw = (json.dumps(output, separators=(",", ":"), allow_nan=False) + "\n").encode()
     args.output.write_bytes(raw)
@@ -251,7 +255,7 @@ def main():
               "ignored_rank_formats": sorted(ignored_rank_formats),
               "stat_mapping": DIRECT | SUMS | DEFENSE | {"defensive_tds": [93, 94], "points_allowed_35_plus": [124, 125], "opportunity": [23, 58]},
               "canonical_pool_sha256": hashlib.sha256(pool_raw).hexdigest(),
-              "evidence": len(evidence), "players_with_projections": len({row["player_id"] for row in evidence}),
+              "evidence": len(evidence), "withdrawals": len(removed), "players_with_projections": len({row["player_id"] for row in evidence}),
               "team_defenses_with_projections": len({row["player_id"] for row in evidence if players[row["player_id"]]["position"] == "DST"}),
               "weekly_counts": {str(week): sum(row["week"] == week for row in evidence) for week in weeks},
               "unmapped_players": sorted(set(players) - set(identities.values())),
@@ -266,7 +270,7 @@ def main():
                         "The internal published flag is false in the inspected draft-rank payloads; the frontend still uses these lists. That flag is retained in hashed raw payloads and does not filter ranks.",
                         "Provider rank ties and gaps are preserved; the canonical pool can omit players in the full ESPN universe. Missing formats remain missing, and refresh omissions do not delete earlier imported ranks.",
                         "Only season-matching projected game rows are imported; actuals, season totals, ROS totals and empty bye rows are excluded.",
-                        "Refresh updates published rows only. Importing this file retains prior forecasts wherever ESPN returns no replacement; omissions are not deletion events.",
+                        "Missing prior projections are withdrawn only for requested canonical IDs and weeks in successfully fetched batches; history remains available before the withdrawal timestamp.",
                         "All 18 weeks means available explicit provider rows, never division of season totals. No individual model author is asserted.",
                         "Publication time is unavailable: known_at and effective_at conservatively use retrieval time. This snapshot is not historical pre-deadline evidence.",
                         "Canonical IDs use the latest nflverse roster ESPN crosswalk and ESPN team IDs; player metadata is unchanged.",

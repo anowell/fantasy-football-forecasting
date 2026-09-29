@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 from import_nflverse import source as roster_source
+from projection_refresh import withdrawals
 
 BASE = "https://www.fftoday.com"
 POSITIONS = {"QB": 10, "RB": 20, "WR": 30, "TE": 40, "K": 80, "DST": 99}
@@ -215,6 +216,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--season", type=int, default=2026)
     parser.add_argument("--players", type=Path, default=Path("data/nflverse-import.json"))
+    parser.add_argument("--previous-evidence", type=Path, help="Previous Database or import JSON for omitted-projection withdrawals; defaults to --players")
     parser.add_argument("--roster-cache", type=Path, default=Path("data/raw/nflverse"), help="Verified nflverse roster names for canonical nickname aliases")
     parser.add_argument("--cache", type=Path, default=Path("data/raw/fftoday"))
     parser.add_argument("--output", type=Path, default=Path("data/fftoday-import.json"))
@@ -237,7 +239,7 @@ def main():
     except FileNotFoundError:
         roster_rows, roster_manifest = [], None
     index = identities(players, roster_rows)
-    evidence, manifests, unmatched, published, seen = [], [], [], [], set()
+    evidence, manifests, unmatched, published, seen, scopes = [], [], [], [], set(), []
     missing = {}
     current_week = None
     for weekly in (False, True):
@@ -273,6 +275,7 @@ def main():
                     evidence.append(entry)
                     published.append({"player_id": identity, "week": expected_week, "half_ppr_points": numeric(row.get("ffpts")), "reported_stats": row})
                 if not metadata["next_page"]:
+                    scopes.append({"weeks": [expected_week], "player_ids": {identity for identity, player in players.items() if player["position"] == position}, "known_at": manifest["retrieved_at"]})
                     break
                 next_url = urllib.parse.urljoin(url, metadata["next_page"])
                 parsed = urllib.parse.urlsplit(next_url)
@@ -285,14 +288,15 @@ def main():
     if not evidence:
         raise ValueError("No canonical projections matched; nothing written")
     evidence.sort(key=lambda row: (row["player_id"], row["week"] or 0))
-    output = {"players": [], "evidence": evidence}
+    removed = withdrawals(args.previous_evidence or args.players, evidence, "FFToday", args.season, scopes)
+    output = {"players": [], "evidence": evidence + removed}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     raw = (json.dumps(output, separators=(",", ":"), allow_nan=False) + "\n").encode()
     args.output.write_bytes(raw)
     report = {"schema_version": 1, "importer": "fftoday-v1", "season": args.season, "sources": manifests,
               "canonical_pool_sha256": hashlib.sha256(pool_raw).hexdigest(), "roster_alias_manifest": roster_manifest,
               "native_scoring_review_urls": [f"{BASE}/myfftoday/reviewscoring.php?LeagueID={LEAGUE}&PosID={position}" for position in POSITIONS.values()],
-              "evidence": len(evidence),
+              "evidence": len(evidence), "withdrawals": len(removed),
               "players": len({row["player_id"] for row in evidence}),
               "horizon_counts": dict(Counter("season" if row["week"] is None else f"week-{row['week']}" for row in evidence)),
               "missing_stats_by_position": {position: sorted(fields) for position, fields in missing.items()},
@@ -306,7 +310,7 @@ def main():
                         "Missing standard scoring categories are explicitly estimated_stats: their contributions are omitted, making totals labeled partial estimates. Missing bonuses remain unavailable_stats hard blocks; no counts are invented.",
                         "Kicking tables omit FG distance buckets. All three buckets are explicitly estimated; no field goals are assigned invented distances. Native FGM totals remain in the audit rows.",
                         "Weekly D/ST numeric projections are not linked in the public weekly projection tables and are not imported.",
-                        "Refresh imports new observations; omitted players/weeks do not delete older stored evidence.",
+                        "Missing prior projections are withdrawn only within fully fetched position/horizon tables; weekly D/ST and other weeks remain outside the refresh scope.",
                         "Raw cache manifests retain source URLs, SHA-256, dates and byte lengths for offline reproduction."]}
     args.output.with_suffix(".manifest.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({key: value for key, value in report.items() if key not in {"sources", "published_half_ppr_points", "unmatched"}}, indent=2))

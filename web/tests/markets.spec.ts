@@ -51,7 +51,11 @@ for (const width of [1280, 390]) {
     await page.route('**/api/analysis/markets?**', (route) => route.fulfill({ json: markets() }));
     await page.goto('/teams');
     const panel = page.locator('.market-context');
-    await expect(panel.getByRole('heading', { name: 'Market context · Week 1' })).toBeVisible();
+    await expect(
+      panel.getByRole('heading', { name: 'No validated market adjustment' }),
+    ).toBeVisible();
+    await expect(panel.locator('table')).not.toBeVisible();
+    await panel.getByText('Game market context · Week 1 · 2 roster games').click();
     await expect(panel.locator('tbody tr')).toHaveCount(2);
     await expect(panel).toContainText('BUF @ HOU');
     await expect(panel).toContainText('SF @ LAR');
@@ -96,5 +100,6 @@ test('market failure preserves team analysis and retry can recover', async ({ pa
   await expect(page.getByRole('heading', { name: 'League comparison' })).toBeVisible();
   failing = false;
   await panel.getByRole('button', { name: 'Retry markets' }).click();
-  await expect(panel).toContainText('BUF @ HOU');
+  await panel.getByText('Game market context · Week 1 · 1 roster games').click();
+  await expect(panel.getByText('BUF @ HOU', { exact: true })).toBeVisible();
 });

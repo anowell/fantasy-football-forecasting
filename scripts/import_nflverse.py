@@ -159,7 +159,7 @@ def main():
         players[identity] = {"id": identity, "name": row["full_name"], "nfl_team": row["team"],
                              "number": int(number(row, "jersey_number")) if row["jersey_number"] else None,
                              "position": row["position"], "bye_week": None,
-                             "status": {"ACT": "active", "RES": "reserve", "INA": "inactive"}.get(row["status"], row["status"] or "unknown")}
+                             "status_week": latest_week, "status": {"ACT": "active", "RES": "reserve", "INA": "inactive"}.get(row["status"], row["status"] or "unknown")}
     defenses = defense_players(roster_rows, latest_week)
     players.update((player["id"], player) for player in defenses)
     schedule, schedule_manifest = source(args.cache, f"schedule-{args.roster_year}", SCHEDULE_URL, args.offline)

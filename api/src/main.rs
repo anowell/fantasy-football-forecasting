@@ -23,10 +23,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let listener = tokio::net::TcpListener::bind(args.listen).await?;
     eprintln!("FFF API listening on http://{}", listener.local_addr()?);
-    axum::serve(listener, fff_api::router(args.store))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    axum::serve(
+        listener,
+        fff_api::router_at(
+            args.store,
+            format!("http://127.0.0.1:{}", args.listen.port()),
+        ),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
     Ok(())
 }

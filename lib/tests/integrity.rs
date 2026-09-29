@@ -38,6 +38,7 @@ fn setup() -> Database {
     apply(&mut db, "config", Action::Configure { config }, 1).unwrap();
     let players = (1..=6)
         .map(|i| Player {
+            status_week: None,
             id: format!("p{i}"),
             name: format!("Player {i}"),
             nfl_team: "SEA".into(),
@@ -331,6 +332,7 @@ fn search_matches_team_nicknames_and_position_name_combinations() {
     let mut db = setup();
     let players = vec![
         Player {
+            status_week: None,
             id: "josh".into(),
             name: "Josh Allen".into(),
             nfl_team: "BUF".into(),
@@ -340,6 +342,7 @@ fn search_matches_team_nicknames_and_position_name_combinations() {
             status: "active".into(),
         },
         Player {
+            status_week: None,
             id: "drake".into(),
             name: "Drake Maye".into(),
             nfl_team: "NE".into(),
@@ -379,6 +382,7 @@ fn search_matches_team_nicknames_and_position_name_combinations() {
 fn league_scored_points_bind_original_rules_while_stats_rescore() {
     let mut db = setup();
     let points = Evidence {
+        withdrawn: false,
         player_id: "p1".into(),
         season: 2026,
         week: Some(1),

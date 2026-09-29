@@ -98,6 +98,7 @@ pub fn replay_with_registry(
                 for player in &roster {
                     if let Some(value) = registry.score(&definition.id, &context, player)?.value {
                         scored.evidence.push(Evidence {
+                            withdrawn: false,
                             player_id: player.clone(),
                             season: query.season,
                             week: Some(week),

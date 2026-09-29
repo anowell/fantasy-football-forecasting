@@ -10,6 +10,7 @@ import time
 
 from import_espn import cached_json, TEAM_ALIASES
 from import_nflverse import source as roster_source
+from projection_refresh import withdrawals
 
 BASE = "https://api.sleeper.app/projections/nfl"
 SOURCE = "Sleeper / RotoWire projections"
@@ -164,6 +165,7 @@ def main():
     parser.add_argument("--week", type=int, action="append", help="Include this explicit weekly horizon; repeatable. Default: all 18 weeks plus season totals.")
     parser.add_argument("--season-only", action="store_true", help="Only full-season totals (week=null); never distribute totals into weeks")
     parser.add_argument("--players", type=Path, default=Path("data/league.json"), help="Existing Database or import JSON with canonical players; metadata is never overwritten")
+    parser.add_argument("--previous-evidence", type=Path, help="Previous Database or import JSON for omitted-projection withdrawals; defaults to --players")
     parser.add_argument("--roster-cache", type=Path, default=Path("data/raw/nflverse"))
     parser.add_argument("--cache", type=Path, default=Path("data/raw/sleeper"))
     parser.add_argument("--output", type=Path, default=Path("data/sleeper-import.json"))
@@ -195,12 +197,13 @@ def main():
     if not identities:
         raise ValueError("No Sleeper IDs match the existing canonical pool")
     args.cache.mkdir(parents=True, exist_ok=True)
-    sources, evidence, horizon_reports = [roster_manifest], [], {}
+    sources, evidence, horizon_reports, scopes = [roster_manifest], [], {}, []
     for week in [None] + weeks:
         suffix = f"/{week}" if week is not None else ""
         name = f"projections-{args.season}" + (f"-{week}" if week is not None else "")
         payload, manifest = cached_json(args.cache, name, f"{BASE}/{args.season}{suffix}?season_type=regular", None, args.offline)
         records, unmapped = normalize(payload, identities, players, args.season, week, manifest["retrieved_at"])
+        scopes.append({"weeks": [week], "player_ids": set(players), "known_at": manifest["retrieved_at"]})
         present = {row["player_id"] for row in records}
         horizon_reports["season" if week is None else str(week)] = {
             "raw_rows": len(payload), "evidence": len(records), "unmapped_source_ids": unmapped,
@@ -213,14 +216,15 @@ def main():
     if not evidence:
         raise ValueError("No matching numeric Sleeper projections; nothing written")
     evidence.sort(key=lambda row: (row["player_id"], row["week"] or 0))
-    raw = (json.dumps({"players": [], "evidence": evidence}, separators=(",", ":"), allow_nan=False) + "\n").encode()
+    removed = withdrawals(args.previous_evidence or args.players, evidence, SOURCE, args.season, scopes)
+    raw = (json.dumps({"players": [], "evidence": evidence + removed}, separators=(",", ":"), allow_nan=False) + "\n").encode()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(raw)
     report = {
         "schema_version": 1, "importer": "sleeper-rotowire-v1", "source": SOURCE,
         "season": args.season, "weeks_requested": weeks, "sources": sources, "horizons": horizon_reports,
         "canonical_pool_sha256": hashlib.sha256(pool_raw).hexdigest(),
-        "evidence": len(evidence), "players_with_projections": len({row["player_id"] for row in evidence}),
+        "evidence": len(evidence), "withdrawals": len(removed), "players_with_projections": len({row["player_id"] for row in evidence}),
         "output_sha256": hashlib.sha256(raw).hexdigest(), "output_bytes": len(raw),
         "estimated_stats_counts": dict(sorted(Counter(key for row in evidence for key in row["estimated_stats"]).items())),
         "unavailable_stats": BONUSES,
@@ -245,7 +249,7 @@ def main():
             "D/ST points-allowed probabilities are unavailable: discard season shutout placeholders and weekly one-hot bins derived from mean allowed points; all bins are estimated as zero.",
             "Season D/ST aggregate defensive/return TDs and safeties are absent or ambiguous and estimated as zero. Weekly D/ST uses def_td and st_td, not overlapping component totals.",
             "Yardage-threshold expected counts and long-TD counts are unavailable. Long reception/completion/rush counts are not long touchdowns.",
-            "Refresh updates returned rows only. Existing evidence retains prior forecasts when a later source snapshot omits a player/horizon; omissions are not deletion events.",
+            "Missing prior projections are withdrawn for canonical players in each successfully fetched horizon; history remains available before the withdrawal timestamp.",
         ],
     }
     args.output.with_suffix(".manifest.json").write_text(json.dumps(report, indent=2) + "\n")

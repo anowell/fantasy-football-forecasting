@@ -337,6 +337,7 @@ fn seeded_store(path: &std::path::Path, evidence: Vec<fff::Evidence>) -> fff::st
     };
     let players = (1..=3)
         .map(|i| Player {
+            status_week: None,
             id: format!("p{i}"),
             name: format!("Player {i}"),
             nfl_team: "SEA".into(),
@@ -421,6 +422,7 @@ fn automatic_starter_slots_use_flex_preserve_existing_and_never_displace() {
 fn omitted_view_week_uses_known_evidence_and_search_accepts_no_terms() {
     use fff::*;
     let evidence = |week, kind, known_at, season| Evidence {
+        withdrawn: false,
         player_id: "p1".into(),
         season,
         week: Some(week),

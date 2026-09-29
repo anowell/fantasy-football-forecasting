@@ -41,6 +41,7 @@ fn setup(snake: bool) -> Database {
     run(&mut db, "config", Action::Configure { config }, 1).unwrap();
     let players = (1..=10)
         .map(|n| Player {
+            status_week: None,
             id: format!("p{n}"),
             name: format!("Player {n}"),
             nfl_team: "SEA".into(),

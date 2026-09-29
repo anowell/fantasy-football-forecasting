@@ -11,7 +11,7 @@
       : `${player.nfl_team.toLowerCase()}${player.number}`}
     {#if player?.bye_week}· BYE {player.bye_week}{/if}
     {#if player?.status && !['active', 'unknown'].includes(player.status)}<span class="amber"
-        >· {player.status}</span
+        >· {player.status}{player.status_week ? ` (W${player.status_week})` : ''}</span
       >{/if}
   </div>
 </div>

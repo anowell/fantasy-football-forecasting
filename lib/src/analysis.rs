@@ -380,6 +380,9 @@ impl<'a> PreparedScoring<'a> {
     }
 
     fn score(&self, evidence: &Evidence) -> Option<f64> {
+        if evidence.withdrawn {
+            return None;
+        }
         if evidence.stats.is_none()
             && evidence
                 .scoring_fingerprint
@@ -582,6 +585,9 @@ fn available_for_week(player: &Player, week: Option<u8>, prepared: &PreparedAnal
     let Some(week) = week else { return true };
     player.bye_week != Some(week)
         && !(prepared.target_week == Some(week)
+            && player
+                .status_week
+                .is_none_or(|status_week| status_week == week)
             && matches!(
                 player.status.to_lowercase().as_str(),
                 "out" | "inactive" | "ir" | "injured reserve" | "reserve/injured" | "suspended"
@@ -1759,7 +1765,7 @@ pub fn optimize_lineup(
     optimize_lineup_prepared(state, roster, &PreparedAnalysis::new(state, query), week)
 }
 
-fn optimize_lineup_prepared(
+pub(crate) fn optimize_lineup_prepared(
     state: &LeagueState,
     roster: &[String],
     prepared: &PreparedAnalysis,
@@ -1839,6 +1845,10 @@ fn optimize_lineup_prepared(
 }
 
 pub fn team_analysis(state: &LeagueState, team: &str, query: &Query) -> Result<TeamAnalysis> {
+    let reliable = query
+        .week
+        .map(|_| crate::inseason::scoring_ready_state(state, query));
+    let state = reliable.as_ref().unwrap_or(state);
     require_team(state, team)?;
     let roster = roster_ids(state, team);
     let players: Vec<_> = roster

@@ -139,6 +139,8 @@ impl Default for LeagueConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Player {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_week: Option<u8>,
     pub id: String,
     pub name: String,
     pub nfl_team: String,
@@ -170,6 +172,8 @@ pub enum EvidenceKind {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Evidence {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scoring_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -192,6 +196,9 @@ pub struct Evidence {
 }
 impl Evidence {
     pub fn scored(&self, scoring: &Scoring) -> Option<f64> {
+        if self.withdrawn {
+            return None;
+        }
         if self.stats.is_none()
             && self
                 .scoring_fingerprint

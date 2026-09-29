@@ -2,6 +2,7 @@ use fff::{sources::data_sources, Evidence, EvidenceKind, LeagueState};
 
 fn row(player: &str, week: u8, known_at: i64, effective_at: i64) -> Evidence {
     Evidence {
+        withdrawn: false,
         player_id: player.into(),
         season: 2026,
         week: Some(week),
