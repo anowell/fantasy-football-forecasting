@@ -46,7 +46,7 @@ def credentials(env_file):
                 if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
                     value = value[1:-1]
                 values[match[1]] = value
-    values.update({key: os.environ[key] for key in ("ESPN_SWID", "ESPN_S2") if key in os.environ})
+    values.update({key: os.environ[key] for key in ("ESPN_SWID", "ESPN_S2") if key in os.environ and key not in values})
     swid, s2 = values.get("ESPN_SWID", ""), values.get("ESPN_S2", "")
     if bool(swid) != bool(s2):
         raise ValueError("Set both ESPN_SWID and ESPN_S2 in the local .env or environment")

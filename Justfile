@@ -71,3 +71,6 @@ breakout-check python="python3":
 
 sync-espn store="data/league.json" map="data/league.espn-team-map.json":
     python3 scripts/sync_espn.py --players "{{store}}" --team-map "{{map}}" --apply
+
+login-espn *args:
+    python3 scripts/login_espn.py {{args}}

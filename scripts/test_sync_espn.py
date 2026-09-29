@@ -98,12 +98,12 @@ class Snapshot(unittest.TestCase):
 
 
 class Transport(unittest.TestCase):
-    def test_credentials_only_read_named_keys_and_environment_wins(self):
+    def test_credentials_only_read_named_keys_and_saved_session_wins(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
             path.write_text("OTHER_SECRET=ignore\nESPN_SWID='{id}'\nESPN_S2=old\n")
             with patch.dict(os.environ, {"ESPN_S2": "session"}, clear=True):
-                self.assertEqual(credentials(path), "SWID={id}; espn_s2=session")
+                self.assertEqual(credentials(path), "SWID={id}; espn_s2=old")
             path.write_text("ESPN_SWID=id\n")
             with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(ValueError, "both"):
                 credentials(path)
