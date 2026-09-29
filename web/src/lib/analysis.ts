@@ -154,7 +154,24 @@ export interface StrategyGain {
   value: number | null;
   explanation: string;
 }
+export interface Observation {
+  week: number;
+  points: number | null;
+  opportunities: number | null;
+}
 export interface WaiverCandidate {
+  projected: number | null;
+  recent_average: number | null;
+  recent_opportunities: number | null;
+  opportunity_change: number | null;
+  observations: Observation[];
+  backup_gain: number | null;
+  backup_loss: number | null;
+  backup_loss_for: string | null;
+  backup_for: string | null;
+  starts_in_weeks: number[];
+  bye_cover_weeks: number[];
+  recommendation_reason: string;
   add: string;
   drop: string | null;
   this_week_gain: number | null;
@@ -167,9 +184,18 @@ export interface WaiverCandidate {
   known_remaining_gain: number;
   covered_weeks: number;
   total_weeks: number;
-  weekly: { week: number; gain: number | null; mean_gain: number | null }[];
+  weekly: {
+    week: number;
+    gain: number | null;
+    mean_gain: number | null;
+    projected: number | null;
+    starts: boolean | null;
+  }[];
 }
 export interface WaiverReport {
+  missing_forecast_players: string[];
+  position: string | null;
+  recommendations: WaiverCandidate[];
   revision: number;
   team_id: string;
   week: number;
@@ -206,3 +232,11 @@ export interface OpponentProfile {
   }[];
   explanation: string;
 }
+
+export const waiverReasons: Record<string, string> = {
+  start_now: 'Improves this week’s starting lineup',
+  bye_cover: 'Adds coverage for an upcoming bye',
+  later_starter: 'Improves a later starting lineup',
+  backup_upgrade: 'Strengthens backup coverage',
+  no_lineup_gain: 'No starting-lineup improvement measured',
+};

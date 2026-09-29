@@ -61,6 +61,7 @@ pub struct AnalysisParams {
     pub player: Option<String>,
     pub strategy: Option<String>,
     pub projection_source: Option<String>,
+    pub position: Option<String>,
     pub reference_scoring: Option<String>,
     pub sort: Option<String>,
     pub q: Option<String>,
@@ -226,13 +227,14 @@ pub fn schema() -> Value {
             {"method":"GET","path":"/api/analysis/team","query":["season","week","as_of","team"]},
             {"method":"GET","path":"/api/analysis/markets","query":["season","week"],"response":"Observed ESPN game markets: opening/latest totals, signed home spread, moneylines, implied game points, provider and fetch time. Five-minute cache, stale last-good data on failure; no projection adjustment or historical as_of support."},
             {"method":"GET","path":"/api/analysis/player","query":["season","week","as_of","player"]},
-            {"method":"GET","path":"/api/analysis/waivers","query":["season","week","as_of","team","limit","through_week","horizon","optimism","projection_source"]},
+            {"method":"GET","path":"/api/analysis/waivers","query":["season","week","as_of","team","limit","through_week","horizon","optimism","projection_source","position"]},
             {"method":"GET","path":"/api/analysis/trades","query":["season","week","as_of","team","strategy","limit"]},
             {"method":"GET","path":"/api/analysis/opponent","query":["season","week","as_of","team"]},
             {"method":"POST","path":"/api/analysis/trade","body":{"team":"string","transfers":[{"player":"id","from":"team","to":"team"}],"query":{"season":2026,"week":1,"as_of":0}}},
             {"method":"POST","path":"/api/analysis/replay","body":{"team":"string","queries":[]}},
             {"method":"POST","path":"/api/commands","body":"CommandRequest"}, {"method":"GET","path":"/api/schema"}
         ],
+        "batch_operations":["configure","import","import_rankings","add","drop","set_slot","set_reserve","trade"],
         "command_request":{"id":"unique retry-stable string","expected_revision":"optional integer, conflicts return HTTP 409","effective_at":"Unix UTC seconds","source":"string","reason":"optional string","action":"tagged action object"},
         "actions":[
             {"action":"configure","config":"LeagueConfig"}, {"action":"import","players":[],"evidence":[]}, {"action":"import_rankings","rankings":[]},
@@ -264,6 +266,8 @@ pub fn schema() -> Value {
         "unavailable_stats":"List StatLine field names the provider cannot supply. Analysis rejects scoring that needs unavailable components; missing data is not zero.",
         "estimated_stats":"Explicit partial projection estimates may list known zero-valued raw-stat fields in estimated_stats. Their omitted contributions are treated as zero and disclosed when the current scoring weight is nonzero. Actuals and supplied-point rows cannot use this flag. unavailable_stats remains a hard scoring block. Board player projected_estimated_stats lists local omissions; board estimated_stats lists omissions affecting replacement and lineup comparisons. Reference scoring has separate omission arrays.",
         "projection_horizons":"Evidence.week=null explicitly means a full-season projection; numeric weeks 1–22 remain weekly and actuals require a numeric week. Season queries prefer each player's latest seasonal row per source, otherwise sum that source's available weekly rows; seasonal rows are never added to their weekly rows or divided into fabricated weeks. If selected evidence includes season totals, all candidate lineup gains use one season-total starter proxy, not a weekly simulation. Weekly queries and replay ignore season totals. SourceProjection.horizon identifies season_total or weekly; season coverage counts are null, not zero. SourceSummary.season_total_records counts seasonal rows separately from its numeric weeks array.",
+        "waiver_context":"position=QB|RB|WR|TE|K|DST filters candidates before limit. recommendations contains up to three distinct positions before candidate truncation, requires known nonnegative current gain and positive start/bye/backup lift without modeled cover loss. weekly.projected is the candidate forecast and weekly.starts its optimized role, both under selected optimism; gain is team starting-total change. backup_gain/loss are the best/worst additional lift if a named current starter is absent, beyond normal gain. Recent opportunities are carries+targets, not QB pass attempts. missing_forecast_players lists roster players preventing complete comparisons. No market boost is inferred.",
+        "roster_contribution":"decisions.weekly_contributions separates forecast, optimized starts, marginal points lost if removed and named bye coverage. Unknown competing forecasts leave starts/contribution null. recorded_slot is a saved assignment, not a confirmed submission for the target week. Reserve players remain excluded.",
         "withdrawn":"Projection withdrawals have withdrawn=true and no points, stats, opportunity or stat annotations. Latest withdrawal suppresses older rows for that source/player/horizon; historical cutoffs still see the earlier forecast.",
         "source_summary":"fff data sources [--season YEAR] [--week WEEK] [--as-of UNIX]. known_at records evidence availability/import time; effective_at records projection issue/valid-from time or actual observation time. Both must be at or before the cutoff. Player counts are distinct; record counts include revisions. Timestamps do not imply a provider publication date.",
         "bonus_counts":"Bonus fields are explicit counts for actuals and expected counts/probabilities for projections. Never apply yardage thresholds to mean projected yards. Long-TD counts use inclusive league thresholds.",
@@ -424,6 +428,7 @@ pub fn read_operation(
                 optimism: params.optimism.unwrap_or(0.),
                 limit: params.limit()?,
                 projection_source: params.projection_source.clone(),
+                position: params.position.clone(),
             },
         )?)?,
         "trades" => {
@@ -506,9 +511,15 @@ fn human_analysis(value: &Value) -> bool {
                 scalar(&candidate["covered_weeks"]),
                 scalar(&candidate["total_weeks"])
             );
+            println!("  Forecast {} · recent {} pts / {} carries+targets · {} · backup extra {} ({}), loss {} ({})",
+                scalar(&candidate["projected"]), scalar(&candidate["recent_average"]), scalar(&candidate["recent_opportunities"]),
+                scalar(&candidate["recommendation_reason"]), scalar(&candidate["backup_gain"]), scalar(&candidate["backup_for"]),
+                scalar(&candidate["backup_loss"]), scalar(&candidate["backup_loss_for"]));
         }
         if candidates.is_empty() {
-            println!("No positive lineup gains found in the covered weeks.");
+            println!(
+                "No positive starting-lineup or backup improvements found in the covered weeks."
+            );
         }
         if let Some(warnings) = value["warnings"].as_array() {
             for warning in warnings {

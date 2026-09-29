@@ -83,6 +83,42 @@ pub struct StatLine {
     pub points_allowed_28_34: f64,
     #[serde(skip_serializing_if = "is_zero")]
     pub points_allowed_35_plus: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub field_goals_50_59: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub field_goals_60_plus: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_14_17: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_18_21: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_22_27: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_35_45: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub points_allowed_46_plus: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yards_allowed_0_99: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yards_allowed_100_199: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yards_allowed_200_299: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yards_allowed_300_349: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yards_allowed_350_399: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yards_allowed_400_449: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yards_allowed_450_499: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yards_allowed_500_549: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yards_allowed_550_plus: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub two_point_returns: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub one_point_safeties: f64,
 }
 
 fn is_zero(value: &f64) -> bool {
@@ -147,6 +183,24 @@ pub struct Scoring {
     pub points_allowed_21_27: f64,
     pub points_allowed_28_34: f64,
     pub points_allowed_35_plus: f64,
+    pub field_goals_50_59: f64,
+    pub field_goals_60_plus: f64,
+    pub points_allowed_14_17: f64,
+    pub points_allowed_18_21: f64,
+    pub points_allowed_22_27: f64,
+    pub points_allowed_35_45: f64,
+    pub points_allowed_46_plus: f64,
+    pub yards_allowed_0_99: f64,
+    pub yards_allowed_100_199: f64,
+    pub yards_allowed_200_299: f64,
+    pub yards_allowed_300_349: f64,
+    pub yards_allowed_350_399: f64,
+    pub yards_allowed_400_449: f64,
+    pub yards_allowed_450_499: f64,
+    pub yards_allowed_500_549: f64,
+    pub yards_allowed_550_plus: f64,
+    pub two_point_returns: f64,
+    pub one_point_safeties: f64,
 }
 impl Default for Scoring {
     fn default() -> Self {
@@ -191,6 +245,24 @@ impl Default for Scoring {
             points_allowed_21_27: 0.,
             points_allowed_28_34: -1.,
             points_allowed_35_plus: -4.,
+            field_goals_50_59: 0.,
+            field_goals_60_plus: 0.,
+            points_allowed_14_17: 0.,
+            points_allowed_18_21: 0.,
+            points_allowed_22_27: 0.,
+            points_allowed_35_45: 0.,
+            points_allowed_46_plus: 0.,
+            yards_allowed_0_99: 0.,
+            yards_allowed_100_199: 0.,
+            yards_allowed_200_299: 0.,
+            yards_allowed_300_349: 0.,
+            yards_allowed_350_399: 0.,
+            yards_allowed_400_449: 0.,
+            yards_allowed_450_499: 0.,
+            yards_allowed_500_549: 0.,
+            yards_allowed_550_plus: 0.,
+            two_point_returns: 0.,
+            one_point_safeties: 0.,
         }
     }
 }
@@ -276,7 +348,63 @@ impl Scoring {
             points_allowed_14_20,
             points_allowed_21_27,
             points_allowed_28_34,
-            points_allowed_35_plus
+            points_allowed_35_plus,
+            field_goals_50_59,
+            field_goals_60_plus,
+            points_allowed_14_17,
+            points_allowed_18_21,
+            points_allowed_22_27,
+            points_allowed_35_45,
+            points_allowed_46_plus,
+            yards_allowed_0_99,
+            yards_allowed_100_199,
+            yards_allowed_200_299,
+            yards_allowed_300_349,
+            yards_allowed_350_399,
+            yards_allowed_400_449,
+            yards_allowed_450_499,
+            yards_allowed_500_549,
+            yards_allowed_550_plus,
+            two_point_returns,
+            one_point_safeties,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_defense_probabilities_and_distance_bands_are_scored_without_rebinning() {
+        let scoring = Scoring {
+            defensive_sacks: 1.0,
+            points_allowed_14_17: 1.0,
+            points_allowed_35_45: -3.0,
+            points_allowed_46_plus: -5.0,
+            yards_allowed_100_199: 3.0,
+            yards_allowed_400_449: -3.0,
+            field_goals_50_plus: 0.0,
+            field_goals_50_59: 5.0,
+            field_goals_60_plus: 6.0,
+            ..Scoring::default()
+        };
+        let defense = StatLine {
+            defensive_sacks: 2.5,
+            points_allowed_14_17: 0.2,
+            points_allowed_35_45: 0.1,
+            points_allowed_46_plus: 0.05,
+            yards_allowed_100_199: 0.1,
+            yards_allowed_400_449: 0.2,
+            ..StatLine::default()
+        };
+        assert!((scoring.score(&defense) - 1.85).abs() < 1e-10);
+        let kicker = StatLine {
+            field_goals_50_plus: 2.0,
+            field_goals_50_59: 1.0,
+            field_goals_60_plus: 1.0,
+            ..StatLine::default()
+        };
+        assert_eq!(scoring.score(&kicker), 11.0);
     }
 }

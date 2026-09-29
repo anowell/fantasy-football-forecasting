@@ -26,6 +26,7 @@ fn main() -> fff::Result<()> {
             optimism,
             limit: 30,
             projection_source: None,
+            position: None,
         };
         let mut samples = Vec::new();
         let mut result = None;

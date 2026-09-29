@@ -18,6 +18,7 @@ import urllib.request
 
 from import_nflverse import source as roster_source
 from projection_refresh import withdrawals
+from import_espn import EXACT_DEFENSE
 
 BASE = "https://www.fftoday.com"
 POSITIONS = {"QB": 10, "RB": 20, "WR": 30, "TE": 40, "K": 80, "DST": 99}
@@ -37,9 +38,11 @@ OFFENSE = set("passing_yards passing_tds interceptions rushing_yards rushing_tds
 BONUSES = {f"{kind}_{threshold}_bonus_count" for kind, thresholds in
            [("passing", [300, 400]), ("rushing", [100, 200]), ("receiving", [100, 200])] for threshold in thresholds}
 BONUSES |= {f"{kind}_long_td_count" for kind in ["passing", "rushing", "receiving"]}
-KICKING = set("extra_points missed_extra_points field_goals_0_39 field_goals_40_49 field_goals_50_plus missed_field_goals".split())
+KICKING = set("extra_points missed_extra_points field_goals_0_39 field_goals_40_49 field_goals_50_plus field_goals_50_59 field_goals_60_plus missed_field_goals".split())
 DEFENSE = set("defensive_sacks defensive_fumble_recoveries defensive_interceptions defensive_tds defensive_safeties defensive_blocked_kicks return_tds".split())
 DEFENSE |= {f"points_allowed_{band}" for band in ["0", "1_6", "7_13", "14_20", "21_27", "28_34", "35_plus"]}
+
+DEFENSE |= set(EXACT_DEFENSE) | {"two_point_returns", "one_point_safeties"}
 
 
 class ProjectionPage(HTMLParser):
@@ -221,7 +224,11 @@ def main():
     parser.add_argument("--cache", type=Path, default=Path("data/raw/fftoday"))
     parser.add_argument("--output", type=Path, default=Path("data/fftoday-import.json"))
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--reprocess-cached", action="store_true", help="Correct cached stat interpretation with a new known_at, preserving original effective_at")
     args = parser.parse_args()
+    if args.reprocess_cached and not args.offline:
+        parser.error("--reprocess-cached requires --offline")
+    reprocessed_at = int(time.time()) if args.reprocess_cached else None
     if not 2000 <= args.season <= 2100:
         parser.error("season must be 2000..2100")
     started = time.perf_counter()
@@ -271,6 +278,8 @@ def main():
                         raise ValueError(f"Duplicate projection {key}")
                     seen.add(key)
                     entry = projection_evidence(identity, row, position, args.season, expected_week, manifest["retrieved_at"])
+                    if reprocessed_at is not None:
+                        entry["known_at"] = max(entry["known_at"], reprocessed_at)
                     missing.setdefault(position, set()).update(entry["estimated_stats"] + entry["unavailable_stats"])
                     evidence.append(entry)
                     published.append({"player_id": identity, "week": expected_week, "half_ppr_points": numeric(row.get("ffpts")), "reported_stats": row})
@@ -293,7 +302,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     raw = (json.dumps(output, separators=(",", ":"), allow_nan=False) + "\n").encode()
     args.output.write_bytes(raw)
-    report = {"schema_version": 1, "importer": "fftoday-v1", "season": args.season, "sources": manifests,
+    report = {"schema_version": 1, "importer": "fftoday-exact-coverage-v2", "reprocessed_at": reprocessed_at, "season": args.season, "sources": manifests,
               "canonical_pool_sha256": hashlib.sha256(pool_raw).hexdigest(), "roster_alias_manifest": roster_manifest,
               "native_scoring_review_urls": [f"{BASE}/myfftoday/reviewscoring.php?LeagueID={LEAGUE}&PosID={position}" for position in POSITIONS.values()],
               "evidence": len(evidence), "withdrawals": len(removed),
@@ -308,7 +317,7 @@ def main():
                         "Knowledge and effective timestamps conservatively use retrieval time, not the season table's date-only update stamp.",
                         "Canonical identities require normalized exact name, team and position, including first-name/football-name aliases from verified nflverse roster metadata. Unmatched or ambiguous identities are never guessed.",
                         "Missing standard scoring categories are explicitly estimated_stats: their contributions are omitted, making totals labeled partial estimates. Missing bonuses remain unavailable_stats hard blocks; no counts are invented.",
-                        "Kicking tables omit FG distance buckets. All three buckets are explicitly estimated; no field goals are assigned invented distances. Native FGM totals remain in the audit rows.",
+                        "Kicking tables omit FG distance buckets. All distance buckets are explicitly estimated; no field goals are assigned invented distances. Native FGM totals remain in the audit rows.",
                         "Weekly D/ST numeric projections are not linked in the public weekly projection tables and are not imported.",
                         "Missing prior projections are withdrawn only within fully fetched position/horizon tables; weekly D/ST and other weeks remain outside the refresh scope.",
                         "Raw cache manifests retain source URLs, SHA-256, dates and byte lengths for offline reproduction."]}

@@ -5,6 +5,16 @@
 
   interface PlayerDecision {
     bench_cover: { unavailable_player_id: string; gain: number }[];
+    contribution_status: string;
+    recorded_slot: string | null;
+    reserve: boolean;
+    weekly_contributions: {
+      week: number;
+      projected: number | null;
+      starts: boolean | null;
+      contribution: number | null;
+      bye_cover_for: string[];
+    }[];
     player_id: string;
     owner: string | null;
     observations: { week: number; points: number | null; opportunities: number | null }[];
@@ -25,6 +35,7 @@
     injury_replacement_gain: number | null;
   }
   interface Decisions {
+    missing_forecast_players: string[];
     season: number;
     week: number;
     as_of: number;
@@ -57,6 +68,16 @@
     snapshot.rosters.filter((r) => r.team_id === team && r.reserve).length,
   );
   const positions = ['QB', 'RB', 'WR', 'TE', 'K', 'DST'];
+  const contributionLabels: Record<string, string> = {
+    reserve: 'IR · excluded from active lineup',
+    optimized_starter: 'Selected by weekly projections',
+    not_on_roster: 'Outside this roster',
+    unknown: 'Missing forecast needed for comparison',
+    backup: 'Contributes if a starter is unavailable',
+    bye_cover: 'Covers an upcoming bye',
+    future_starter: 'Projects to start in a later week',
+    depth: 'Depth behind stronger available options',
+  };
   const rows = $derived(
     (report?.players ?? [])
       .filter((row) => {
@@ -207,6 +228,11 @@
     {#if loading}<p role="status">Loading weekly decisions…</p>
     {:else if error}<p class="amber" role="status">Decision data unavailable. {error}</p>
     {:else if report}
+      {#if report.missing_forecast_players?.length}<p class="amber">
+          Week {report.week} forecast missing: {report.missing_forecast_players
+            .map((id) => snapshot.players[id]?.name ?? id)
+            .join(', ')}. Their value and affected backup comparisons are unknown.
+        </p>{/if}
       <p class="muted decision-guide">
         Actuals: points / carries + targets. QB volume excludes passes. Volume change compares the
         latest week with prior observed weeks. Forecast change compares the same target week across
@@ -225,7 +251,7 @@
             ><tr
               ><th>Player / roster role</th><th>Recent actuals</th><th>Volume change</th><th
                 >Week {report.week} forecast</th
-              ><th>Bench cover</th><th>Evidence</th></tr
+              ><th>Roster contribution</th><th>Evidence</th></tr
             ></thead
           >
           <tbody>
@@ -237,27 +263,41 @@
                     >{snapshot.players[row.player_id].position} · {row.owner === team
                       ? reserveIds.has(row.player_id)
                         ? 'IR'
-                        : row.starter
-                          ? 'Projected starter'
-                          : 'Bench'
+                        : row.recorded_slot
+                          ? `Saved starter · ${row.recorded_slot.toUpperCase()}`
+                          : 'Saved bench'
                       : row.owner
                         ? `${ownerName(row.owner)} · trade only`
                         : 'Unclaimed in saved rosters'}</small
                   >
+                  {#if row.owner === team && !reserveIds.has(row.player_id)}<small
+                      >{row.projected === null
+                        ? 'Forecast unavailable'
+                        : row.starter
+                          ? 'Projected starter'
+                          : 'Projected bench'} · W{report.week}</small
+                    >{/if}
                 </td>
                 <td
                   ><div class="observations">
                     {#each row.observations as observation}<span
                         ><small>W{observation.week}</small><strong
                           >{number(observation.points)}</strong
-                        ><small>{number(observation.opportunities)} vol.</small></span
+                        >{#if !['K', 'DST'].includes(snapshot.players[row.player_id].position)}<small
+                            >{number(observation.opportunities)} vol.</small
+                          >{/if}</span
                       >{:else}<span class="muted">No prior weeks</span>{/each}
                   </div>
                   <small
                     >{row.games_observed} observed · {number(row.recent_average)} pts / game</small
                   ></td
                 >
-                <td>{signed(row.opportunity_change)}<small>carries + targets</small></td>
+                <td
+                  >{#if ['K', 'DST'].includes(snapshot.players[row.player_id].position)}<span
+                      class="muted">Not applicable</span
+                    >{:else}{signed(row.opportunity_change)}<small>carries + targets</small
+                    >{/if}</td
+                >
                 <td
                   ><strong>{number(row.projected)} pts</strong><small
                     >{signed(row.forecast_change)} revision</small
@@ -267,15 +307,35 @@
                     ).length} usable sources</small
                   ></td
                 >
-                <td
-                  >{row.injury_replacement_gain === null
-                    ? '—'
-                    : `${signed(row.injury_replacement_gain)} pts`}<small
-                    >{row.injury_replacement_gain === null
-                      ? 'No measured contribution'
-                      : 'Single starter loss'}</small
-                  ></td
-                >
+                <td class="contribution">
+                  {#if row.starter}<strong>{number(row.projected)} pts</strong><small
+                      >In projected lineup</small
+                    ><small
+                      >{signed(row.weekly_contributions?.[0]?.contribution ?? null)} over next roster
+                      option</small
+                    >
+                  {:else if row.injury_replacement_gain !== null}<strong
+                      >{signed(row.injury_replacement_gain)} pts</strong
+                    ><small>Best backup contribution</small>
+                  {:else}<span class="muted"
+                      >{row.projected === null
+                        ? 'Forecast unavailable'
+                        : row.contribution_status === 'unknown'
+                          ? 'Backup comparison unavailable'
+                          : 'No added starting points measured'}</span
+                    >{/if}
+                  <small>{contributionLabels[row.contribution_status] ?? ''}</small>
+                  {#each row.bench_cover.slice(0, 2) as scenario}<small
+                      >If {snapshot.players[scenario.unavailable_player_id]?.name ??
+                        scenario.unavailable_player_id} is out: {signed(scenario.gain)}</small
+                    >{/each}
+                  {#if row.weekly_contributions?.some((w) => w.starts && w.week !== report?.week)}<small
+                      >Upcoming starts: {row.weekly_contributions
+                        .filter((w) => w.starts && w.week !== report?.week)
+                        .map((w) => `W${w.week}`)
+                        .join(', ')}</small
+                    >{/if}
+                </td>
                 <td
                   ><details>
                     <summary
@@ -285,7 +345,7 @@
                     <div class="source-detail">
                       {#each row.forecasts as forecast}<p>
                           <strong>{forecast.source}</strong><br />{forecast.withdrawn
-                            ? 'Withdrawn'
+                            ? 'Unavailable in latest source response'
                             : `${number(forecast.points)} pts`} · {signed(forecast.change)} revision<br
                           /><small
                             >Captured {new Date(
@@ -307,6 +367,19 @@
                         when one projected starter is removed and this roster is reoptimized. No
                         injury probability or future injury is assumed.
                       </p>
+                      {#each row.weekly_contributions ?? [] as contribution}
+                        <p>
+                          W{contribution.week}: {number(contribution.projected)} projected · {contribution.starts ===
+                          null
+                            ? 'lineup unknown'
+                            : contribution.starts
+                              ? 'starts'
+                              : 'bench'} · {signed(contribution.contribution)} marginal starting points.
+                          {#if contribution.bye_cover_for.length}Starts during bye: {contribution.bye_cover_for
+                              .map((id) => snapshot.players[id]?.name ?? id)
+                              .join(', ')}.{/if}
+                        </p>
+                      {/each}
                       {#each row.bench_cover as scenario}
                         <p>
                           If {snapshot.players[scenario.unavailable_player_id]?.name ??
@@ -389,6 +462,10 @@
   }
   .observations small {
     color: var(--muted);
+  }
+  .contribution {
+    min-width: 170px;
+    max-width: 250px;
   }
   .source-detail {
     width: 250px;

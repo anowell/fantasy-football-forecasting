@@ -1,14 +1,24 @@
 <script lang="ts">
+  import { page } from '$app/state';
+  import PlayerMarket from '$lib/PlayerMarket.svelte';
+  import UsageHistory from '$lib/UsageHistory.svelte';
   import EspnSync from '$lib/EspnSync.svelte';
   import { league } from '$lib/league';
   import { number, queryString } from '$lib/search';
-  import type { WaiverCandidate, WaiverReport } from '$lib/analysis';
+  import { waiverReasons, type WaiverCandidate, type WaiverReport } from '$lib/analysis';
   import PlayerName from '$lib/PlayerName.svelte';
 
-  let selected = $state('');
-  let week = $state(1);
-  let manualWeek = $state(false);
+  let selected = $state(page.url.searchParams.get('team') ?? '');
+  let position = $state(page.url.searchParams.get('position') ?? '');
+  const requestedWeek = Number(page.url.searchParams.get('week'));
+  const initialWeek =
+    Number.isInteger(requestedWeek) && requestedWeek >= 1 && requestedWeek <= 18
+      ? requestedWeek
+      : null;
+  let week = $state(initialWeek ?? 1);
+  let manualWeek = $state(initialWeek !== null);
   let resolvingWeek = $state(true);
+  let weekError = $state('');
   let coverWeek = $state(0);
   let benchCover = $state<Record<string, { unavailable_player_id: string; gain: number }[]>>({});
   let endWeek = $state(17);
@@ -26,6 +36,9 @@
     const selectedTeam = team;
     const revision = snapshot.revision;
     let active = true;
+    resolvingWeek = true;
+    weekError = '';
+    benchCover = {};
     league
       .get<{
         week: number;
@@ -42,7 +55,11 @@
           (result.players ?? []).map((player) => [player.player_id, player.bench_cover ?? []]),
         );
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active)
+          weekError =
+            'Could not determine the upcoming week. Choose a week explicitly to compare waivers.';
+      })
       .finally(() => {
         if (active) resolvingWeek = false;
       });
@@ -64,6 +81,7 @@
       throughWeek,
       horizon,
       optimism,
+      position,
     ]),
   );
   const canRecord = $derived(
@@ -71,6 +89,7 @@
       report.revision === snapshot.revision &&
       !loading &&
       !resolvingWeek &&
+      (manualWeek || !weekError) &&
       !error &&
       loadedQuery === query &&
       $league.pending.length === 0,
@@ -78,8 +97,13 @@
 
   $effect(() => {
     const currentQuery = query;
+    if (resolvingWeek || (!manualWeek && weekError)) {
+      loading = resolvingWeek;
+      return;
+    }
     const params = new URLSearchParams(queryString(snapshot.config.season, String(week), team));
     params.set('limit', '30');
+    if (position) params.set('position', position);
     params.set('through_week', String(throughWeek));
     params.set('horizon', horizon);
     params.set('optimism', String(optimism));
@@ -183,6 +207,14 @@
 
 <div class="waiver-controls section-gap">
   <label
+    >Position<select aria-label="Waiver position" bind:value={position}>
+      <option value="">All positions</option>
+      {#each ['QB', 'RB', 'WR', 'TE', 'K', 'DST'] as pos}<option value={pos}
+          >{pos === 'DST' ? 'D/ST' : pos}</option
+        >{/each}
+    </select></label
+  >
+  <label
     >Prioritize<select aria-label="Waiver priority" bind:value={horizon}>
       <option value="week">This week</option><option value="remaining">Rest of season</option>
     </select></label
@@ -200,9 +232,16 @@
 </div>
 <p class="muted" aria-live="polite">
   {loading ? 'Updating opportunities…' : `${report?.candidates.length ?? 0} candidate packages`} · Gains
-  are projected starting-lineup points across feasible lineups.
+  are projected starting-lineup points. Zero lift means the move does not improve your starters; it does
+  not mean the player scores zero.
 </p>
+{#if weekError && !manualWeek}<p class="amber" role="alert">{weekError}</p>{/if}
 {#if error}<p class="amber" role="alert">{error}</p>{/if}
+{#if report?.missing_forecast_players?.length}<p class="amber">
+    Week {report.week} roster forecasts missing: {report.missing_forecast_players
+      .map((id) => snapshot.players[id]?.name ?? id)
+      .join(', ')}. Affected comparisons remain unknown.
+  </p>{/if}
 {#if incomplete > 0}<p class="amber">
     {incomplete} packages have missing weekly forecasts; covered subtotals exclude unknown weeks.
   </p>{/if}
@@ -214,7 +253,7 @@
 {/if}
 <section class="panel" aria-busy={loading}>
   <div class="panel-head">
-    <h2>Available upgrades</h2>
+    <h2>Available comparisons</h2>
     <span class="muted"
       >{loadedQuery !== query || loading || report?.revision !== snapshot.revision
         ? 'Updating'
@@ -227,7 +266,9 @@
     <table>
       <thead
         ><tr>
-          <th>Add</th><th>Drop</th><th class="num">Week {report?.week ?? week}</th>
+          <th>Add</th><th>Drop</th><th class="num" title="Change to the optimized starting lineup"
+            >Week {report?.week ?? week} lift</th
+          >
           <th class="num"
             >{(report?.week ?? week) < (report?.through_week ?? throughWeek)
               ? `Weeks ${(report?.week ?? week) + 1}–${report?.through_week ?? throughWeek}`
@@ -246,6 +287,33 @@
           <tr>
             <td
               ><PlayerName player={snapshot.players[candidate.add]} />
+              <div class="candidate-forecast">
+                <strong>{number(candidate.projected)} pts</strong>
+                <span class="muted">projected W{report?.week ?? week}</span>
+              </div>
+              <UsageHistory
+                observations={candidate.observations ?? []}
+                position={snapshot.players[candidate.add]?.position}
+              />
+              <div class="baseline">
+                {waiverReasons[candidate.recommendation_reason] ??
+                  candidate.recommendation_reason ??
+                  ''}
+              </div>
+              {#if candidate.backup_gain != null && candidate.backup_for}
+                <div class="baseline">
+                  {gain(candidate.backup_gain)} backup lift if {snapshot.players[
+                    candidate.backup_for
+                  ]?.name ?? candidate.backup_for} is unavailable
+                </div>
+              {/if}
+              {#if candidate.backup_loss != null && candidate.backup_loss < 0 && candidate.backup_loss_for}<div
+                  class="baseline amber"
+                >
+                  {gain(candidate.backup_loss)} backup lift if {snapshot.players[
+                    candidate.backup_loss_for
+                  ]?.name ?? candidate.backup_loss_for} is unavailable
+                </div>{/if}
               {#if usesSkillDepth}<div class="baseline amber">Uses skill-player depth</div>{/if}
               <button
                 class="impact-toggle"
@@ -310,6 +378,12 @@
                   >
                     Costs now, helps later
                   </p>{/if}
+                <PlayerMarket
+                  season={snapshot.config.season}
+                  week={report?.week ?? week}
+                  nflTeam={snapshot.players[candidate.add]?.nfl_team ?? ''}
+                  position={snapshot.players[candidate.add]?.position}
+                />
                 <div class="weekly-grid" aria-label="Weekly lineup gains">
                   {#each candidate.weekly as impact}<div
                       class="week-cell"
@@ -317,7 +391,15 @@
                       class:negative={(impact.gain ?? 0) < 0}
                     >
                       <span class="muted">Week {impact.week}</span>
-                      {@render points(impact.gain, impact.mean_gain)}
+                      <strong>{number(impact.projected)} pts</strong>
+                      <small
+                        >{impact.starts === true
+                          ? 'Starts'
+                          : impact.starts === false
+                            ? 'Bench'
+                            : 'Lineup unknown'}</small
+                      >
+                      <span>{@render points(impact.gain, impact.mean_gain)} lift</span>
                     </div>{/each}
                 </div>
                 <p class="muted">
@@ -335,7 +417,7 @@
             ><td colspan="6" class="empty"
               >{loading
                 ? 'Comparing available players…'
-                : 'No candidates with usable evidence. Import weekly projections in Settings.'}</td
+                : 'No measured lineup or backup improvements for this position and time window.'}</td
             ></tr
           >{/each}
       </tbody>
@@ -343,11 +425,16 @@
   </div>
 </section>
 <p class="section-gap muted">
-  Actual waiver availability and player locks are not yet synced. Recording an acquisition updates
-  this league tracker. Complete the claim in your fantasy service first.
+  Ownership reflects the latest roster sync; claim deadlines and player locks are not synced.
+  Recording an acquisition updates this league tracker. Complete the claim in your fantasy service
+  first.
 </p>
 
 <style>
+  .candidate-forecast {
+    margin: 8px 0;
+    font-size: 12px;
+  }
   .coverage-details {
     margin-bottom: 16px;
   }

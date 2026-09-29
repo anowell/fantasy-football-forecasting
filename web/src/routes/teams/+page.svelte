@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WaiverLift from '$lib/WaiverLift.svelte';
   import Replay from '$lib/Replay.svelte';
   import { league } from '$lib/league';
   import { number, queryString } from '$lib/search';
@@ -28,6 +29,10 @@
     const teams = snapshot.config.teams;
     if (currentWeek === null) return;
     let live = true;
+    reports = [];
+    detail = null;
+    profile = null;
+    error = '';
     loading = true;
     Promise.all(
       teams.map((t) =>
@@ -51,12 +56,26 @@
     };
   });
   async function loadProfile() {
+    const requestedTeam = team;
+    const requestedWeek = week;
+    const requestedSeason = snapshot.config.season;
     try {
-      profile = await league.get<OpponentProfile>(
-        `/api/analysis/opponent?${queryString(snapshot.config.season, week ?? '', team)}`,
+      const result = await league.get<OpponentProfile>(
+        `/api/analysis/opponent?${queryString(requestedSeason, requestedWeek ?? '', requestedTeam)}`,
       );
+      if (
+        team === requestedTeam &&
+        week === requestedWeek &&
+        snapshot.config.season === requestedSeason
+      )
+        profile = result;
     } catch (e) {
-      error = String(e);
+      if (
+        team === requestedTeam &&
+        week === requestedWeek &&
+        snapshot.config.season === requestedSeason
+      )
+        error = String(e);
     }
   }
 </script>
@@ -88,6 +107,7 @@
       }}>{t.name}</button
     >{/each}
 </div>
+{#if week}<WaiverLift {team} season={snapshot.config.season} week={Number(week)} />{/if}
 {#if window !== ''}
   <InSeasonDecisions
     season={snapshot.config.season}
@@ -183,8 +203,8 @@
       <table>
         <thead
           ><tr
-            ><th>Player</th><th>Position</th><th class="num">Projection</th><th class="num"
-              >Actual</th
+            ><th>Player</th><th>Position / saved role</th><th class="num">Projection</th><th
+              class="num">Actual</th
             ><th class="num">Recent / game</th><th>Signals</th></tr
           ></thead
         ><tbody
@@ -193,8 +213,17 @@
                 ><button class="text-button" style="text-align:left" onclick={() => (detail = p)}
                   ><PlayerName player={p.player} /></button
                 ></td
-              ><td>{p.player.position}</td><td class="num">{number(p.projected_points)}</td><td
-                class="num">{number(p.actual_points)}</td
+              ><td
+                >{p.player.position}
+                <div class="muted">
+                  {snapshot.rosters.find((r) => r.player_id === p.player.id)?.reserve
+                    ? 'IR'
+                    : snapshot.rosters.find((r) => r.player_id === p.player.id)?.slot
+                      ? `Saved starter · ${snapshot.rosters.find((r) => r.player_id === p.player.id)?.slot?.toUpperCase()}`
+                      : 'Saved bench'}
+                </div></td
+              ><td class="num">{number(p.projected_points)}</td><td class="num"
+                >{number(p.actual_points)}</td
               ><td class="num">{number(p.recent_points)}</td><td>{p.signals.join(' · ') || '—'}</td
               ></tr
             >{:else}<tr><td colspan="6" class="empty">This roster is empty.</td></tr>{/each}</tbody

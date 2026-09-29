@@ -62,6 +62,8 @@ def stat_line(row):
         "field_goals_0_39": sum(number(row, f"fg_made_{bucket}") for bucket in ["0_19", "20_29", "30_39"]),
         "field_goals_40_49": number(row, "fg_made_40_49"),
         "field_goals_50_plus": number(row, "fg_made_50_59") + number(row, "fg_made_60_"),
+        "field_goals_50_59": number(row, "fg_made_50_59"),
+        "field_goals_60_plus": number(row, "fg_made_60_"),
         "missed_field_goals": number(row, "fg_missed") + number(row, "fg_blocked"),
     })
     for kind, thresholds in [("passing", [300, 400]), ("rushing", [100, 200]), ("receiving", [100, 200])]:

@@ -63,7 +63,7 @@ class SleeperNormalization(unittest.TestCase):
         season, _, estimated, _ = stat_line({"fgm_40_49": 8., "fgm_50p": 5.,
                                              "fgm_yds": 642., "fgmiss_40_49": 1., "fgmiss_50p": 2.,
                                              "xpm": 34., "xpmiss": 2.}, "K", None)
-        self.assertEqual(estimated, ["field_goals_0_39", "missed_field_goals"])
+        self.assertEqual(estimated, ["field_goals_0_39", "missed_field_goals", "one_point_safeties", "two_point_returns"])
         self.assertNotIn("field_goals_0_39", season)
         weekly, _, estimated, _ = stat_line({"fga": 1.99, "fgm": 1.64, "fgm_0_19": .05,
                                              "fgm_20_29": .25, "fgm_30_39": .45, "fgm_40_49": .4,
@@ -71,7 +71,7 @@ class SleeperNormalization(unittest.TestCase):
         self.assertAlmostEqual(weekly["field_goals_0_39"], .75)
         self.assertAlmostEqual(weekly["field_goals_50_plus"], .49)
         self.assertAlmostEqual(weekly["missed_field_goals"], .35)
-        self.assertEqual(estimated, [])
+        self.assertEqual(estimated, ["one_point_safeties", "two_point_returns"])
         with self.assertRaisesRegex(ValueError, "exceed"):
             stat_line({"fgm": 1., "fgm_40_49": 2.}, "K", 1)
         with self.assertRaisesRegex(ValueError, "exceed"):
@@ -81,7 +81,7 @@ class SleeperNormalization(unittest.TestCase):
         stats, _, estimated, _ = stat_line({"fgm": 30., "fgm_40_49": 8., "fgm_50p": 5., "fgmiss": 3.}, "K", None)
         self.assertEqual(stats["field_goals_0_39"], 17.)
         self.assertEqual(stats["missed_field_goals"], 3.)
-        self.assertEqual(estimated, [])
+        self.assertEqual(estimated, ["one_point_safeties", "two_point_returns"])
         stats, _, estimated, _ = stat_line({"sack": 40., "safe": 1., "def_td": 2., "st_td": 1.}, "DST", None)
         self.assertEqual(stats["defensive_safeties"], 1.)
         self.assertEqual(stats["defensive_tds"], 2.)
@@ -102,7 +102,7 @@ class SleeperNormalization(unittest.TestCase):
         self.assertEqual(weekly["defensive_tds"], .19)
         self.assertEqual(weekly["return_tds"], .05)
         self.assertFalse(set(ALLOWED) & set(weekly))
-        self.assertEqual(set(estimated), set(ALLOWED))
+        self.assertEqual(set(estimated), set(ALLOWED) | {"one_point_safeties", "two_point_returns"})
 
     def test_wrong_horizons_companies_duplicate_and_bad_numbers_fail(self):
         pool = {"p": {"position": "QB"}}

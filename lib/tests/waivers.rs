@@ -72,6 +72,7 @@ fn options(horizon: WaiverHorizon) -> WaiverOptions {
         optimism: 0.,
         limit: 30,
         projection_source: None,
+        position: None,
     }
 }
 
@@ -331,4 +332,161 @@ fn includes_meaningful_same_position_drop_alongside_best_package_without_duplica
     let report = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Remaining)).unwrap();
     assert_eq!(report.candidates.len(), 1);
     assert_eq!(report.candidates[0].drop.as_deref(), Some("old_k"));
+}
+
+#[test]
+fn a_backup_upgrade_has_zero_starting_gain_and_positive_named_cover() {
+    let mut state = fixture(&[
+        ("starter", "QB", true, 20., 20.),
+        ("backup", "QB", true, 10., 10.),
+        ("add", "QB", false, 15., 15.),
+    ]);
+    state.config.starters[0].positions = vec!["QB".into()];
+    state.config.bench_slots = 1;
+    let report = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Week)).unwrap();
+    let add = report
+        .candidates
+        .iter()
+        .find(|c| c.add == "add" && c.drop.as_deref() == Some("backup"))
+        .unwrap();
+    assert_eq!(add.this_week_gain, Some(0.));
+    assert_eq!(add.projected, Some(15.));
+    assert_eq!(add.weekly[0].starts, Some(false));
+    assert_eq!(add.backup_gain, Some(5.));
+    assert_eq!(add.backup_for.as_deref(), Some("starter"));
+    assert_eq!(add.recommendation_reason, "backup_upgrade");
+    assert_eq!(report.recommendations[0].add, "add");
+}
+
+#[test]
+fn bye_cover_and_unknown_weeks_are_distinct_from_bench_zero() {
+    let mut state = fixture(&[
+        ("starter", "QB", true, 20., 20.),
+        ("backup", "QB", true, 10., 10.),
+        ("add", "QB", false, 15., 15.),
+    ]);
+    state.config.starters[0].positions = vec!["QB".into()];
+    state.config.bench_slots = 1;
+    state.players.get_mut("starter").unwrap().bye_week = Some(2);
+    let report = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Week)).unwrap();
+    let add = report.candidates.iter().find(|c| c.add == "add").unwrap();
+    assert_eq!(add.this_week_gain, Some(0.));
+    assert_eq!(add.weekly[1].starts, Some(true));
+    assert_eq!(add.weekly[1].gain, Some(5.));
+    assert_eq!(add.bye_cover_weeks, vec![2]);
+    assert_eq!(add.recommendation_reason, "bye_cover");
+    state
+        .evidence
+        .retain(|e| !(e.player_id == "backup" && e.week == Some(2)));
+    let report = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Week)).unwrap();
+    let add = report.candidates.iter().find(|c| c.add == "add").unwrap();
+    assert_eq!(add.weekly[1].projected, Some(15.));
+    assert_eq!(add.weekly[1].starts, None);
+    assert_eq!(add.weekly[1].gain, None);
+    assert_eq!(add.remaining_gain, None);
+}
+
+#[test]
+fn position_filter_and_diverse_recommendations_precede_limit() {
+    let mut state = fixture(&[
+        ("qb", "QB", true, 20., 20.),
+        ("backup", "QB", true, 10., 10.),
+        ("qb_add", "QB", false, 15., 15.),
+        ("k", "K", true, 1., 1.),
+        ("k_add", "K", false, 8., 8.),
+    ]);
+    state.config.starters = vec![
+        Slot {
+            id: "qb".into(),
+            positions: vec!["QB".into()],
+        },
+        Slot {
+            id: "k".into(),
+            positions: vec!["K".into()],
+        },
+    ];
+    state.config.bench_slots = 1;
+    let mut opts = options(WaiverHorizon::Week);
+    opts.limit = 1;
+    let report = waiver_outlook(&state, "a", &query(), &opts).unwrap();
+    assert_eq!(report.candidates.len(), 1);
+    assert_eq!(report.candidates[0].add, "k_add");
+    assert_eq!(report.recommendations.len(), 2);
+    assert_eq!(report.candidates[0].backup_gain, Some(0.));
+    opts.position = Some("qb".into());
+    let report = waiver_outlook(&state, "a", &query(), &opts).unwrap();
+    assert_eq!(report.position.as_deref(), Some("QB"));
+    assert_eq!(report.candidates[0].add, "qb_add");
+    assert!(report
+        .recommendations
+        .iter()
+        .all(|c| state.players[&c.add].position == "QB"));
+}
+
+#[test]
+fn waiver_usage_uses_only_observed_games_before_target_and_cutoff() {
+    let mut state = fixture(&[
+        ("owned", "RB", true, 10., 10.),
+        ("add", "RB", false, 20., 20.),
+    ]);
+    let mut actual = state
+        .evidence
+        .iter()
+        .find(|e| e.player_id == "add")
+        .unwrap()
+        .clone();
+    actual.kind = EvidenceKind::Actual;
+    actual.points = Some(4.);
+    actual.opportunity = Some(20.);
+    state.evidence.push(actual.clone());
+    actual.known_at = 20;
+    actual.points = Some(100.);
+    actual.opportunity = Some(99.);
+    state.evidence.push(actual);
+    let opts = options(WaiverHorizon::Week);
+    let report = waiver_outlook(
+        &state,
+        "a",
+        &Query {
+            week: Some(2),
+            ..query()
+        },
+        &opts,
+    )
+    .unwrap();
+    let add = &report.candidates[0];
+    assert_eq!(add.recent_average, Some(4.));
+    assert_eq!(add.recent_opportunities, Some(20.));
+    assert_eq!(add.observations.len(), 1);
+    assert_eq!(add.observations[0].week, 1);
+    assert_eq!(add.opportunity_change, None);
+}
+
+#[test]
+fn recommendations_do_not_hide_unknown_immediate_cost_or_negative_selected_horizon() {
+    let mut state = fixture(&[
+        ("starter", "QB", true, 20., 20.),
+        ("backup", "QB", true, 10., 10.),
+        ("add", "QB", false, 15., 15.),
+    ]);
+    state.config.starters[0].positions = vec!["QB".into()];
+    state.config.bench_slots = 1;
+    state.players.get_mut("starter").unwrap().bye_week = Some(2);
+    state
+        .evidence
+        .retain(|e| !(e.player_id == "backup" && e.week == Some(1)));
+    let report = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Week)).unwrap();
+    assert!(report
+        .candidates
+        .iter()
+        .any(|c| c.this_week_gain.is_none() && c.bye_cover_weeks == vec![2]));
+    assert!(report.recommendations.is_empty());
+    assert_eq!(report.missing_forecast_players, vec!["backup"]);
+    let state = fixture(&[
+        ("owned", "RB", true, 10., 10.),
+        ("add", "RB", false, 20., -5.),
+    ]);
+    let report = waiver_outlook(&state, "a", &query(), &options(WaiverHorizon::Remaining)).unwrap();
+    assert_eq!(report.candidates[0].remaining_gain, Some(-5.));
+    assert!(report.recommendations.is_empty());
 }

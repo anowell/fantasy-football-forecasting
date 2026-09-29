@@ -11,9 +11,14 @@ export function waiverReport(url: URL, revision = 0): WaiverReport {
     week: week + i,
     gain: (i === 0 ? 2 : -0.5) + optimism,
     mean_gain: i === 0 ? 2 : -0.5,
+    projected: 22,
+    starts: i === 0,
   }));
   return {
     revision,
+    position: url.searchParams.get('position'),
+    recommendations: [],
+    missing_forecast_players: [],
     team_id: url.searchParams.get('team') ?? 'brc',
     week,
     through_week: throughWeek,
@@ -22,6 +27,18 @@ export function waiverReport(url: URL, revision = 0): WaiverReport {
     warnings: [],
     candidates: [
       {
+        projected: 22,
+        recent_average: 19,
+        recent_opportunities: 5,
+        opportunity_change: 2,
+        observations: [{ week: 1, points: 19, opportunities: 5 }],
+        backup_gain: 3,
+        backup_loss: 0,
+        backup_loss_for: null,
+        backup_for: 'allen',
+        starts_in_weeks: [week],
+        bye_cover_weeks: [],
+        recommendation_reason: 'Improves the starting lineup this week',
         add: 'maye',
         drop: 'allen',
         this_week_gain: weekly[0].gain,

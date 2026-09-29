@@ -33,6 +33,18 @@ function decisions(week = 4, team = 'brc') {
     ],
     forecast_change: 2,
     starter: player_id === 'allen',
+    recorded_slot: player_id === 'walker' ? 'flex' : null,
+    reserve: false,
+    contribution_status: player_id === 'allen' ? 'Projected starter' : 'Bench cover',
+    weekly_contributions: [
+      {
+        week,
+        projected,
+        starts: player_id === 'allen',
+        contribution: player_id === 'allen' ? 2 : 0,
+        bye_cover_for: [],
+      },
+    ],
     injury_replacement_gain: player_id === 'walker' ? 3.5 : null,
   });
   return {
@@ -80,7 +92,10 @@ for (const width of [1280, 390]) {
     await walker.getByLabel('Decision evidence for Kenneth Walker').click();
     await expect(walker).toContainText('No injury probability or future injury is assumed');
     await expect(walker).toContainText('If Josh Allen is unavailable: +3.5 starting points');
-    await expect(walker).toContainText('Withdrawn');
+    await expect(walker).toContainText('Unavailable in latest source response');
+    await expect(walker).toContainText('Saved starter · FLEX');
+    await expect(allen).toContainText('Saved bench');
+    await expect(allen).toContainText('Projected starter');
     await panel.getByRole('button', { name: 'Watchlist', exact: true }).click();
     await expect(panel.locator('tbody tr')).toHaveCount(2);
     await expect(panel).toContainText('Unclaimed in saved rosters');

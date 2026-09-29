@@ -25,6 +25,8 @@ DIRECT = {
     "missed_field_goals": 85, "extra_points": 86, "missed_extra_points": 88,
     "passing_400_bonus_count": 18, "rushing_200_bonus_count": 38,
     "receiving_200_bonus_count": 57,
+    "field_goals_50_59": 198, "field_goals_60_plus": 201,
+    "two_point_returns": 206, "one_point_safeties": 209,
 }
 SUMS = {"return_tds": [101, 102], "passing_300_bonus_count": [17, 18],
         "rushing_100_bonus_count": [37, 38], "receiving_100_bonus_count": [56, 57]}
@@ -33,6 +35,11 @@ DEFENSE = {"defensive_sacks": 99, "defensive_interceptions": 95,
            "defensive_blocked_kicks": 97, "points_allowed_0": 89,
            "points_allowed_1_6": 90, "points_allowed_7_13": 91,
            "points_allowed_28_34": 123}
+EXACT_DEFENSE = {"points_allowed_14_17": 92, "points_allowed_18_21": 121,
+                 "points_allowed_22_27": 122, "points_allowed_35_45": 124,
+                 "points_allowed_46_plus": 125,
+                 **{f"yards_allowed_{band}": identity for identity, band in zip(range(128, 137),
+                    ["0_99", "100_199", "200_299", "300_349", "350_399", "400_449", "450_499", "500_549", "550_plus"])}}
 RANK_FORMATS = {"PPR": "ppr", "STANDARD": "standard", "SUPERFLEX": "superflex", "ELIMINATION": "elimination"}
 LONG_BONUSES = [f"{kind}_long_td_count" for kind in ("passing", "rushing", "receiving")]
 
@@ -90,7 +97,7 @@ def crosswalk(rows, players, teams):
     return result
 
 
-def stat_line(raw, position):
+def stat_line(raw, position, actual=False):
     values = {}
     for key, value in raw.items():
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -98,17 +105,19 @@ def stat_line(raw, position):
         values[str(key)] = float(value)
     def total(ids):
         return sum(values.get(str(identity), 0.0) for identity in ids)
-    supported = set(DIRECT.values()) | set(DEFENSE.values()) | {101, 102, 93, 94, 124, 125}
-    if not any(str(identity) in values for identity in supported):
+    supported = set(DIRECT.values()) | set(DEFENSE.values()) | set(EXACT_DEFENSE.values()) | {101, 102, 93, 94, 124, 125}
+    if not any(str(identity) in values for identity in supported) and not (actual and values.get("210") == 1):
         raise ValueError(f"Nonempty {position} projection lacks supported scoring stats")
     stats = {name: total([identity]) for name, identity in DIRECT.items()}
+    if any(str(identity) in values for identity in (19, 26, 44)):
+        stats["two_point_conversions"] = total([19, 26, 44])
     stats.update({name: total(ids) for name, ids in SUMS.items()})
+    stats["defensive_tds"] = total([93, 103, 104]) if "103" in values or "104" in values else total([93, 94])
     unavailable = list(LONG_BONUSES)
-    if values.get("42", 0) and "53" not in values:
+    if not actual and values.get("42", 0) and "53" not in values:
         unavailable.append("receptions")
     if position == "DST":
-        stats.update({name: total([identity]) for name, identity in DEFENSE.items()})
-        stats["defensive_tds"] = total([93, 94])
+        stats.update({name: total([identity]) for name, identity in (DEFENSE | EXACT_DEFENSE).items()})
         stats["points_allowed_35_plus"] = total([124, 125])
         unavailable += ["points_allowed_14_20", "points_allowed_21_27"]
     return {key: value for key, value in stats.items() if value}, unavailable, total([23, 58])
@@ -243,7 +252,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     raw = (json.dumps(output, separators=(",", ":"), allow_nan=False) + "\n").encode()
     args.output.write_bytes(raw)
-    report = {"schema_version": 1, "importer": "espn-weekly-and-draft-ranks-v2", "season": args.season, "weeks_requested": weeks,
+    report = {"schema_version": 1, "importer": "espn-exact-scoring-v3", "season": args.season, "weeks_requested": weeks,
               "sources": sources, "stat_schema_source": SCHEMA_URL,
               "rank_schema_source": RANK_SCHEMA_URL,
               "rank_field": "draftRanksByRankType.{PPR,STANDARD,SUPERFLEX,ELIMINATION}.rank",
@@ -253,7 +262,7 @@ def main():
               "players_with_rankings": len({row["player_id"] for row in rankings}),
               "players_without_rankings": sorted(set(players) - {row["player_id"] for row in rankings}),
               "ignored_rank_formats": sorted(ignored_rank_formats),
-              "stat_mapping": DIRECT | SUMS | DEFENSE | {"defensive_tds": [93, 94], "points_allowed_35_plus": [124, 125], "opportunity": [23, 58]},
+              "stat_mapping": DIRECT | SUMS | DEFENSE | EXACT_DEFENSE | {"defensive_tds": [93, 103, 104], "points_allowed_35_plus": [124, 125], "opportunity": [23, 58]},
               "canonical_pool_sha256": hashlib.sha256(pool_raw).hexdigest(),
               "evidence": len(evidence), "withdrawals": len(removed), "players_with_projections": len({row["player_id"] for row in evidence}),
               "team_defenses_with_projections": len({row["player_id"] for row in evidence if players[row["player_id"]]["position"] == "DST"}),
@@ -277,7 +286,7 @@ def main():
                         "Expected yardage bonus counts retain provider probabilities; cumulative thresholds sum disjoint source bands.",
                         "Long-TD thresholds are unspecified in the league schema and are marked unavailable.",
                         "ESPN D/ST points-allowed bins cannot recover 14-20 and 21-27; those categories are unavailable, not inferred from projected mean points.",
-                        "Available defense bands use ESPN generic points-allowed stat IDs 89-125; D/ST-specific 188-196 are absent from this feed.",
+                        "Exact points-allowed bands use stat IDs 89-125 and exact yards-allowed bands 128-136; fractional probabilities are retained without mean-based rebinning.",
                         "Raw stat projections are rescored under league settings; ESPN default fantasy points are not substituted."]}
     args.output.with_suffix(".manifest.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({key: value for key, value in report.items() if key not in {"sources", "stat_mapping", "unmapped_players", "no_weekly_projections", "players_without_rankings"}}, indent=2))

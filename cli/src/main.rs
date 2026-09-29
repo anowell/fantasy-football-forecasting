@@ -97,6 +97,8 @@ enum Moves {
         optimism: Option<f64>,
         #[arg(long)]
         projection_source: Option<String>,
+        #[arg(long, value_parser=["QB","RB","WR","TE","K","DST"])]
+        position: Option<String>,
         #[command(flatten)]
         window: Window,
     },
@@ -260,6 +262,7 @@ fn run(args: &Args) -> fff::Result<()> {
                 horizon,
                 optimism,
                 projection_source,
+                position,
                 window,
             } => {
                 params = window.params(&args.common);
@@ -275,6 +278,7 @@ fn run(args: &Args) -> fff::Result<()> {
                 });
                 params.optimism = *optimism;
                 params.projection_source = projection_source.clone();
+                params.position = position.clone();
                 fff_cli::read_operation(&db, "waivers", &params)?
             }
             Moves::Trades {

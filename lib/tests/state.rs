@@ -339,3 +339,35 @@ fn invalid_import_cannot_poison_the_next_store_read() {
         .is_err());
     assert_eq!(store.read().unwrap(), db);
 }
+
+#[test]
+fn scoring_and_import_commit_together_or_leave_the_database_unchanged() {
+    let mut db = demo::database();
+    let before = db.clone();
+    let mut config = db.state.config.clone();
+    config.scoring.field_goals_60_plus = 6.;
+    let mut imported = db.state.players.values().next().unwrap().clone();
+    imported.id = "new-import".into();
+    let make_batch = |players| Action::Batch {
+        actions: vec![
+            Action::Configure {
+                config: config.clone(),
+            },
+            Action::Import {
+                players,
+                evidence: vec![],
+            },
+        ],
+    };
+    assert!(run(
+        &mut db,
+        "bad-scoring-import",
+        make_batch(vec![imported.clone(), imported.clone()])
+    )
+    .is_err());
+    assert_eq!(db, before);
+    run(&mut db, "scoring-import", make_batch(vec![imported])).unwrap();
+    assert_eq!(db.state.config.scoring.field_goals_60_plus, 6.);
+    assert!(db.state.players.contains_key("new-import"));
+    assert_eq!(db.state.revision, before.state.revision + 1);
+}

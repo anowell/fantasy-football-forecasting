@@ -84,7 +84,7 @@ impl<'a> StrategyContext<'a> {
 #[derive(Clone, Default)]
 pub struct PreparedAnalysis {
     pub weeks: Vec<u8>,
-    target_week: Option<u8>,
+    pub(crate) target_week: Option<u8>,
     projections: BTreeMap<(String, Option<u8>), f64>,
     upside_projections: BTreeMap<(String, Option<u8>), f64>,
     upside_totals: BTreeMap<String, f64>,
@@ -581,7 +581,11 @@ fn best_assignment(values: &[f64]) -> (u32, f64) {
         .unwrap_or((0, 0.0))
 }
 
-fn available_for_week(player: &Player, week: Option<u8>, prepared: &PreparedAnalysis) -> bool {
+pub(crate) fn available_for_week(
+    player: &Player,
+    week: Option<u8>,
+    prepared: &PreparedAnalysis,
+) -> bool {
     let Some(week) = week else { return true };
     player.bye_week != Some(week)
         && !(prepared.target_week == Some(week)

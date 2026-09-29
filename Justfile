@@ -74,3 +74,10 @@ sync-espn store="data/league.json" map="data/league.espn-team-map.json":
 
 login-espn *args:
     python3 scripts/login_espn.py {{args}}
+
+import-espn-league season through_week projection_week store="data/league.json":
+    cargo build --release -p fff-cli --bin fffmgr
+    python3 scripts/import_espn.py --season {{season}} --players "{{store}}"
+    python3 scripts/import_sleeper.py --season {{season}} --players "{{store}}"
+    python3 scripts/import_fftoday.py --season {{season}} --players "{{store}}" --offline --reprocess-cached
+    python3 scripts/import_espn_league.py --season {{season}} --through-week {{through_week}} --projection-week {{projection_week}} --players "{{store}}" --supplement data/espn-import.json --supplement data/sleeper-import.json --supplement data/fftoday-import.json --apply

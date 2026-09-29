@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 import time
 
-from import_espn import cached_json, TEAM_ALIASES
+from import_espn import cached_json, TEAM_ALIASES, EXACT_DEFENSE
 from import_nflverse import source as roster_source
 from projection_refresh import withdrawals
 
@@ -61,7 +61,7 @@ def stat_line(raw, position, week):
             raise ValueError(f"Invalid numeric Sleeper stat {key}: {value!r}")
     def total(keys):
         return sum(raw.get(key, 0.0) for key in keys)
-    stats, estimated = {}, []
+    stats, estimated, unavailable = {}, ["two_point_returns", "one_point_safeties"], list(BONUSES)
     if position == "DST":
         stats.update({name: raw.get(key, 0.0) for name, key in DEFENSE.items()})
         # Season component TD fields have ambiguous role-specific meanings.
@@ -76,7 +76,9 @@ def stat_line(raw, position, week):
             stats["return_tds"] = raw.get("st_td", 0.0)
         # Season placeholders and weekly mean-based bins are not outcome probabilities.
         estimated.extend(ALLOWED)
+        unavailable.extend(EXACT_DEFENSE)
     elif position == "K":
+        unavailable.extend(["field_goals_50_59", "field_goals_60_plus"])
         stats["extra_points"] = raw.get("xpm", 0.0)
         stats["missed_extra_points"] = raw.get("xpmiss", 0.0)
         stats["field_goals_40_49"] = raw.get("fgm_40_49", 0.0)
@@ -120,7 +122,7 @@ def stat_line(raw, position, week):
         if raw.get("rec_yd", 0) and "rec" not in raw:
             estimated.append("receptions")
     opportunity = total(["rush_att", "rec_tgt"]) if week is not None and ("rush_att" in raw or "rec_tgt" in raw) else None
-    return {key: value for key, value in stats.items() if value}, list(BONUSES), sorted(set(estimated)), opportunity
+    return {key: value for key, value in stats.items() if value}, list(dict.fromkeys(unavailable)), sorted(set(estimated)), opportunity
 
 
 def normalize(payload, identities, players, season, week, retrieved_at):
@@ -221,7 +223,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(raw)
     report = {
-        "schema_version": 1, "importer": "sleeper-rotowire-v1", "source": SOURCE,
+        "schema_version": 1, "importer": "sleeper-rotowire-exact-coverage-v2", "source": SOURCE,
         "season": args.season, "weeks_requested": weeks, "sources": sources, "horizons": horizon_reports,
         "canonical_pool_sha256": hashlib.sha256(pool_raw).hexdigest(),
         "evidence": len(evidence), "withdrawals": len(removed), "players_with_projections": len({row["player_id"] for row in evidence}),
@@ -245,8 +247,8 @@ def main():
             "Sparse omitted zero-valued categories follow the feed's representation. Known incomplete standard categories are explicitly estimated_stats (zero contribution); unsupported threshold bonuses remain unavailable_stats.",
             "Individual offensive fumble-recovery TD forecasts are not identified unambiguously; estimated as zero. Return TDs use published kick/punt-return components without stacking duplicate position bonuses.",
             "Season kicker totals omit short field goals and total missed field goals. Those categories are estimated as zero, so season kicker scores are partial, not full estimates.",
-            "Weekly kicker 50+ makes are the residual after exhaustive shorter bins; misses equal attempts minus makes. Source rounding can introduce small differences.",
-            "D/ST points-allowed probabilities are unavailable: discard season shutout placeholders and weekly one-hot bins derived from mean allowed points; all bins are estimated as zero.",
+            "Exact 50–59/60+ splits are unavailable; rare defensive two-point returns and one-point safeties are explicitly estimated. Weekly kicker 50+ makes are the residual after exhaustive shorter bins; misses equal attempts minus makes. Source rounding can introduce small differences.",
+            "D/ST points-allowed probabilities are unavailable: discard season shutout placeholders and weekly one-hot bins derived from mean allowed points; conventional bands are estimated and unsupported exact ESPN points/yardage bands are unavailable.",
             "Season D/ST aggregate defensive/return TDs and safeties are absent or ambiguous and estimated as zero. Weekly D/ST uses def_td and st_td, not overlapping component totals.",
             "Yardage-threshold expected counts and long-TD counts are unavailable. Long reception/completion/rush counts are not long touchdowns.",
             "Missing prior projections are withdrawn for canonical players in each successfully fetched horizon; history remains available before the withdrawal timestamp.",

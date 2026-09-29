@@ -15,10 +15,13 @@ pub struct WaiverOptions {
     pub optimism: f64,
     pub limit: usize,
     pub projection_source: Option<String>,
+    pub position: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WaiverWeek {
+    pub projected: Option<f64>,
+    pub starts: Option<bool>,
     pub week: u8,
     pub gain: Option<f64>,
     pub mean_gain: Option<f64>,
@@ -26,6 +29,18 @@ pub struct WaiverWeek {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WaiverCandidate {
+    pub projected: Option<f64>,
+    pub recent_average: Option<f64>,
+    pub recent_opportunities: Option<f64>,
+    pub opportunity_change: Option<f64>,
+    pub observations: Vec<crate::inseason::Observation>,
+    pub backup_gain: Option<f64>,
+    pub backup_loss: Option<f64>,
+    pub backup_loss_for: Option<String>,
+    pub backup_for: Option<String>,
+    pub starts_in_weeks: Vec<u8>,
+    pub bye_cover_weeks: Vec<u8>,
+    pub recommendation_reason: String,
     pub add: String,
     pub drop: Option<String>,
     pub this_week_gain: Option<f64>,
@@ -43,6 +58,9 @@ pub struct WaiverCandidate {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WaiverOutlook {
+    pub missing_forecast_players: Vec<String>,
+    pub position: Option<String>,
+    pub recommendations: Vec<WaiverCandidate>,
     pub team_id: String,
     pub revision: u64,
     pub as_of: i64,
@@ -132,7 +150,11 @@ fn prepare(
     (mean, scenario, excluded)
 }
 
-fn affected_positions(state: &LeagueState, add: &str, drop: Option<&str>) -> BTreeSet<String> {
+pub(crate) fn affected_positions(
+    state: &LeagueState,
+    add: &str,
+    drop: Option<&str>,
+) -> BTreeSet<String> {
     let mut positions: BTreeSet<_> = std::iter::once(add)
         .chain(drop)
         .filter_map(|id| state.players.get(id))
@@ -157,6 +179,22 @@ fn affected_positions(state: &LeagueState, add: &str, drop: Option<&str>) -> BTr
             return positions;
         }
     }
+}
+
+pub(crate) fn known_roster(
+    state: &LeagueState,
+    ids: &[String],
+    prepared: &PreparedAnalysis,
+    week: u8,
+    positions: &BTreeSet<String>,
+) -> bool {
+    ids.iter()
+        .filter_map(|id| state.players.get(id))
+        .filter(|p| positions.contains(&p.position.to_uppercase()))
+        .all(|p| {
+            !available_for_week(p, Some(week), prepared)
+                || prepared.projection(&p.id, week).is_some()
+        })
 }
 
 struct AdditionSummary {
@@ -188,17 +226,22 @@ impl AdditionSummary {
     }
 
     fn added_points(&self, points: Option<f64>, slots: &[usize]) -> f64 {
+        self.addition(points, slots).0
+    }
+    fn addition(&self, points: Option<f64>, slots: &[usize]) -> (f64, bool) {
         let mut best = self.best;
+        let mut starts = false;
         if let Some(points) = points {
             for slot in slots {
                 let (count, value) = self.open_slots[*slot];
                 let candidate = (count + 1, value + points);
                 if candidate.0 > best.0 || candidate.0 == best.0 && candidate.1 > best.1 {
                     best = candidate;
+                    starts = true;
                 }
             }
         }
-        best.1
+        (best.1, starts)
     }
 }
 
@@ -245,6 +288,8 @@ fn compare(
                 .known_remaining_gain
                 .total_cmp(&right.known_remaining_gain),
         })
+        .then_with(|| compare(left.backup_loss, right.backup_loss))
+        .then_with(|| compare(left.backup_gain, right.backup_gain))
         .then_with(|| compare(left.this_week_gain, right.this_week_gain))
         .then_with(|| right.drop.is_some().cmp(&left.drop.is_some()))
 }
@@ -268,6 +313,16 @@ pub fn waiver_outlook(
     if !(1..=1000).contains(&options.limit) {
         return Err(Error::Invalid("limit must be in 1..=1000".into()));
     }
+    let position = options.position.as_ref().map(|p| p.trim().to_uppercase());
+    if position
+        .as_ref()
+        .is_some_and(|p| !["QB", "RB", "WR", "TE", "K", "DST"].contains(&p.as_str()))
+    {
+        return Err(Error::Invalid(
+            "Position must be QB, RB, WR, TE, K or DST".into(),
+        ));
+    }
+    let usage = crate::inseason::recent_usage(state, query, week);
     let (mean, scenario, excluded) = prepare(state, query, options);
     let before = active_roster_ids(state, team);
     let mean_roster = PreparedRoster::new(state, team, &mean)?;
@@ -286,13 +341,45 @@ pub fn waiver_outlook(
     };
     let mean_before = before_points(&mean)?;
     let scenario_before = before_points(&scenario)?;
+    let starters: Vec<_> = optimize_lineup_prepared(state, &before, &scenario, week)?
+        .starters
+        .into_iter()
+        .filter_map(|s| s.player_id)
+        .collect();
+    let backup_before: Vec<_> = starters
+        .iter()
+        .map(|absent| {
+            let ids: Vec<_> = before.iter().filter(|id| *id != absent).cloned().collect();
+            lineup_values(state, &ids, &scenario, Some(week)).map(|v| best_assignment(&v).1)
+        })
+        .collect::<Result<_>>()?;
+    let backup_summaries: Vec<Vec<_>> = mean_roster
+        .additions
+        .iter()
+        .map(|a| {
+            starters
+                .iter()
+                .map(|absent| {
+                    let ids: Vec<_> = a
+                        .roster
+                        .iter()
+                        .filter(|id| *id != absent)
+                        .cloned()
+                        .collect();
+                    lineup_values(state, &ids, &scenario, Some(week))
+                        .map(|v| AdditionSummary::new(&v, state.config.starters.len()))
+                })
+                .collect::<Result<_>>()
+        })
+        .collect::<Result<_>>()?;
     let owned: BTreeSet<_> = state.rosters.iter().map(|entry| &entry.player_id).collect();
     let mut candidates = Vec::new();
-    for player in state
-        .players
-        .values()
-        .filter(|player| !owned.contains(&player.id))
-    {
+    for player in state.players.values().filter(|player| {
+        !owned.contains(&player.id)
+            && position
+                .as_ref()
+                .is_none_or(|p| player.position.eq_ignore_ascii_case(p))
+    }) {
         if !scenario
             .weeks
             .iter()
@@ -336,7 +423,16 @@ pub fn waiver_outlook(
                         !available_for_week(player, Some(*week), &scenario)
                             || scenario.projection(&player.id, *week).is_some()
                     });
+                    let candidate_points = available_for_week(player, Some(*week), &scenario)
+                        .then(|| scenario.projection(&player.id, *week))
+                        .flatten();
                     WaiverWeek {
+                        projected: scenario.projection(&player.id, *week),
+                        starts: known.then(|| {
+                            scenario_summaries[alternative_index][index]
+                                .addition(candidate_points, &slots)
+                                .1
+                        }),
                         week: *week,
                         gain: known.then(|| {
                             let points = available_for_week(player, Some(*week), &scenario)
@@ -356,7 +452,79 @@ pub fn waiver_outlook(
                     }
                 })
                 .collect();
+            let starts_in_weeks: Vec<_> = weekly
+                .iter()
+                .filter(|w| w.starts == Some(true))
+                .map(|w| w.week)
+                .collect();
+            let bye_cover_weeks: Vec<_> = weekly
+                .iter()
+                .filter(|w| {
+                    w.starts == Some(true)
+                        && w.gain.is_some_and(|g| g > 1e-9)
+                        && starters.iter().any(|id| {
+                            state.players[id].bye_week == Some(w.week)
+                                && affected.contains(&state.players[id].position.to_uppercase())
+                        })
+                })
+                .map(|w| w.week)
+                .collect();
+            let target_known = weekly[0].gain.is_some();
+            let candidate_points = available_for_week(player, Some(week), &scenario)
+                .then(|| scenario.projection(&player.id, week))
+                .flatten();
+            let mut backup: Option<(f64, String)> = None;
+            let mut backup_loss: Option<(f64, String)> = None;
+            if target_known {
+                for (index, absent) in starters
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, id)| alternative.drop.as_ref() != Some(*id))
+                {
+                    let gain = backup_summaries[alternative_index][index]
+                        .added_points(candidate_points, &slots)
+                        - backup_before[index]
+                        - weekly[0].gain.unwrap_or(0.);
+                    let gain = if gain.abs() < 1e-9 { 0. } else { gain };
+                    if backup_loss.as_ref().is_none_or(|(old, _)| gain < *old) {
+                        backup_loss = Some((gain.min(0.), absent.clone()));
+                    }
+                    if backup.as_ref().is_none_or(|(old, _)| gain > *old) {
+                        backup = Some((gain, absent.clone()));
+                    }
+                }
+            }
+            let backup_gain = backup.as_ref().map(|(gain, _)| *gain);
+            let backup_for = backup.and_then(|(gain, id)| (gain > 1e-9).then_some(id));
+            let recommendation_reason = if weekly[0].gain.is_some_and(|g| g > 1e-9) {
+                "start_now"
+            } else if !bye_cover_weeks.is_empty() {
+                "bye_cover"
+            } else if weekly
+                .iter()
+                .skip(1)
+                .any(|w| w.gain.is_some_and(|g| g > 1e-9))
+            {
+                "later_starter"
+            } else if backup_gain.is_some_and(|g| g > 0.) {
+                "backup_upgrade"
+            } else {
+                "no_lineup_gain"
+            };
+            let usage = usage.get(&player.id).cloned().unwrap_or_default();
             let candidate = WaiverCandidate {
+                projected: scenario.projection(&player.id, week),
+                recent_average: usage.recent_average,
+                recent_opportunities: usage.recent_opportunities,
+                opportunity_change: usage.opportunity_change,
+                observations: usage.observations,
+                backup_gain,
+                backup_loss: backup_loss.as_ref().map(|(loss, _)| *loss),
+                backup_loss_for: backup_loss.and_then(|(loss, id)| (loss < -1e-9).then_some(id)),
+                backup_for,
+                starts_in_weeks,
+                bye_cover_weeks,
+                recommendation_reason: recommendation_reason.into(),
                 add: player.id.clone(),
                 drop: alternative.drop.clone(),
                 this_week_gain: weekly[0].gain,
@@ -399,7 +567,9 @@ pub fn waiver_outlook(
             candidate
                 .weekly
                 .iter()
-                .any(|week| week.gain.is_some_and(|gain| gain > 0.))
+                .any(|week| week.gain.is_some_and(|gain| gain > 1e-9))
+                || candidate.backup_gain.is_some_and(|gain| gain > 1e-9)
+                    && candidate.this_week_gain.is_some_and(|gain| gain >= 0.)
         }) {
             candidates.push(candidate);
         }
@@ -407,8 +577,30 @@ pub fn waiver_outlook(
     candidates.sort_by(|left, right| {
         compare(right, left, options.horizon).then_with(|| left.add.cmp(&right.add))
     });
+    let mut recommendations = Vec::new();
+    let mut recommended_positions = BTreeSet::new();
+    for candidate in candidates.iter().filter(|c| {
+        c.this_week_gain.is_some_and(|g| g >= 0.)
+            && (options.horizon == WaiverHorizon::Week || c.remaining_gain.is_some_and(|g| g >= 0.))
+            && c.backup_loss.is_none_or(|g| g >= -1e-9)
+            && (c.this_week_gain.is_some_and(|g| g >= 0.05)
+                || c.backup_gain.is_some_and(|g| g >= 0.05)
+                || c.weekly.iter().any(|w| {
+                    c.bye_cover_weeks.contains(&w.week) && w.gain.is_some_and(|g| g >= 0.05)
+                }))
+    }) {
+        if recommended_positions.insert(state.players[&candidate.add].position.clone()) {
+            recommendations.push(candidate.clone());
+            if recommendations.len() == 3 {
+                break;
+            }
+        }
+    }
     candidates.truncate(options.limit);
     let mut warnings = vec![
+        "Weekly gain is the change in the team's optimized starting total, not the added player's projected score. Zero can mean the player stays on the bench. starts and projected expose that distinction.".into(),
+        "Backup gain is additional package lift when the named current starter is absent, beyond the normal starting-lineup gain. It is a conditional scenario, not expected points or an injury probability. Backup loss is the worst additional loss across the same scenarios; recommendations exclude packages that reduce that cover. Recommendations diversify positions, require at least 0.05 points of positive modeled lift, and do not apply market boosts. Candidate projections, starts and backup gains use the selected optimism scenario; mean_gain remains consensus.".into(),
+        "Recent opportunities are carries plus targets across observed games; QB pass attempts are not included. Missing actuals and forecasts remain unknown.".into(),
         "Coverage requires weekly projections for the add, drop and roster players competing for affected starting slots. Missing weeks stay unknown; totals require every week. Unchanged slots with unavailable scoring cancel from the lineup comparison.".into(),
         "Incomplete horizons sort after complete horizons, then by covered weeks and observed-week gains. Known subtotals omit unknown weeks and are not full-horizon forecasts.".into(),
         "Optimism is a provider-disagreement scenario: mean + optimism × (highest provider − mean), applied to every player before lineup optimization. It is not a calibrated forecast or betting-market adjustment.".into(),
@@ -425,6 +617,16 @@ pub fn waiver_outlook(
         warnings.push("Projections with missing scoring fields or estimated made-field-goal / points-allowed bins are excluded. Unscored changed positions remain unknown.".into());
     }
     Ok(WaiverOutlook {
+        missing_forecast_players: before
+            .iter()
+            .filter(|id| {
+                available_for_week(&state.players[*id], Some(week), &scenario)
+                    && scenario.projection(id, week).is_none()
+            })
+            .cloned()
+            .collect(),
+        position,
+        recommendations,
         team_id: team.into(),
         revision: state.revision,
         as_of: query.as_of,

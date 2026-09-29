@@ -167,3 +167,65 @@ test('kicker upgrades disclose the skill-player depth consumed by the drop', asy
     ),
   ).toBeVisible();
 });
+
+test('position filtering preserves candidate points and usage when starting lift is zero', async ({
+  page,
+}) => {
+  const h = await mock(page);
+  const queries: URL[] = [];
+  await page.route('**/api/analysis/waivers?**', async (route) => {
+    const url = new URL(route.request().url());
+    queries.push(url);
+    const report = waiverReport(url);
+    report.candidates[0].this_week_gain = 0;
+    report.candidates[0].recommendation_reason = 'Bench this week; improves backup coverage';
+    report.candidates[0].weekly[0] = { ...report.candidates[0].weekly[0], gain: 0, starts: false };
+    await route.fulfill({ json: report });
+  });
+  await page.goto('/moves/waivers');
+  await page.getByLabel('Waiver position').selectOption('QB');
+  await expect.poll(() => queries.at(-1)?.searchParams.get('position')).toBe('QB');
+  const row = page.locator('tbody > tr').first();
+  await expect(row).toContainText('QB · NE');
+  await expect(row).toContainText('22.0 pts');
+  await expect(row.getByLabel('Recent points and usage')).toContainText('19.0');
+  await row.getByRole('button', { name: 'Weekly impact' }).click();
+  const week = page.getByLabel('Weekly lineup gains').locator('.week-cell').first();
+  await expect(week).toContainText('22.0 pts');
+  await expect(week).toContainText('Bench');
+  await expect(week).toContainText('0.0 lift');
+  expect(h.commands).toEqual([]);
+});
+
+test('roster waiver lift shows actionable candidates with the required drop', async ({ page }) => {
+  const h = await mock(page);
+  await page.route('**/api/analysis/waivers?**', async (route) => {
+    const report = waiverReport(new URL(route.request().url()));
+    report.recommendations = report.candidates;
+    await route.fulfill({ json: report });
+  });
+  await page.goto('/rosters');
+  const panel = page.getByRole('region', { name: 'Waiver lift', exact: true });
+  await expect(panel).toContainText('Drake Maye');
+  await expect(panel).toContainText('+2.0');
+  await expect(panel).toContainText('Requires dropping Josh Allen');
+  await expect(panel.getByRole('link', { name: 'Compare QB options' })).toHaveAttribute(
+    'href',
+    '/moves/waivers?team=brc&position=QB&week=1',
+  );
+  expect(h.commands).toEqual([]);
+});
+
+test('failed automatic week lookup requires an explicit week before acquisition', async ({
+  page,
+}) => {
+  await mock(page);
+  await page.route('**/api/analysis/decisions?**', (route) =>
+    route.fulfill({ status: 503, json: { error: 'Unavailable' } }),
+  );
+  await page.goto('/moves/waivers');
+  await expect(page.getByRole('alert')).toContainText('Choose a week explicitly');
+  await expect(page.getByRole('button', { name: 'Record acquisition' })).toHaveCount(0);
+  await page.getByLabel('Waiver week').selectOption('4');
+  await expect(page.getByRole('button', { name: 'Record acquisition' })).toBeEnabled();
+});

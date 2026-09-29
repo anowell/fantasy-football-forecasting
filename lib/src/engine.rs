@@ -366,12 +366,15 @@ fn apply_action(
     match action {
         Action::Batch { actions } => {
             if actions.is_empty() || actions.len() > 100 {
-                return Err(invalid("Batch requires 1–100 roster or import operations"));
+                return Err(invalid(
+                    "Batch requires 1–100 configuration, roster or import operations",
+                ));
             }
             for action in actions {
                 if !matches!(
                     action,
-                    Action::Import { .. }
+                    Action::Configure { .. }
+                        | Action::Import { .. }
                         | Action::ImportRankings { .. }
                         | Action::Add { .. }
                         | Action::Drop { .. }
@@ -380,7 +383,7 @@ fn apply_action(
                         | Action::Trade { .. }
                 ) {
                     return Err(invalid(
-                        "Batches support import, import_rankings, add, drop, set_slot, set_reserve and trade",
+                        "Batches support configure, import, import_rankings, add, drop, set_slot, set_reserve and trade",
                     ));
                 }
                 if let Action::Add { source, .. } = action {

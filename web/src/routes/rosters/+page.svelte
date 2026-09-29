@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WaiverLift from '$lib/WaiverLift.svelte';
   import EspnSync from '$lib/EspnSync.svelte';
   import { league } from '$lib/league';
   import { matches } from '$lib/search';
@@ -36,7 +37,15 @@
 
 {#snippet rosterRow(r: RosterEntry)}
   <div class="roster-row reserve-roster-row">
-    <PlayerName player={snapshot.players[r.player_id]} />
+    <div>
+      <PlayerName player={snapshot.players[r.player_id]} /><small class="muted"
+        >{snapshot.players[r.player_id]?.position} · {r.reserve
+          ? 'IR'
+          : r.slot
+            ? `Saved starter · ${r.slot.toUpperCase()}`
+            : 'Saved bench'}</small
+      >
+    </div>
     <div class="roster-controls">
       {#if r.reserve}
         <button
@@ -141,6 +150,7 @@
     Unlocked: exceptions and incomplete records are permitted. Review and correct them after
     capture.
   </p>{/if}
+<WaiverLift team={selected} season={snapshot.config.season} />
 <div class="grid">
   <section class="panel">
     <div class="panel-head">

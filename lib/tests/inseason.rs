@@ -194,7 +194,7 @@ fn bench_cover_is_increment_over_next_backup_not_full_bench_score() {
         "starter"
     );
     assert_eq!(row(&report, "cover").bench_cover[0].gain, 7.);
-    assert_eq!(row(&report, "depth").injury_replacement_gain, None);
+    assert_eq!(row(&report, "depth").injury_replacement_gain, Some(0.));
     assert_eq!(row(&report, "starter").injury_replacement_gain, None);
 
     state.config.starters.push(Slot {
@@ -363,4 +363,35 @@ fn missing_required_special_teams_buckets_remain_unknown() {
             None
         );
     }
+}
+
+#[test]
+fn weekly_contribution_shows_bye_starts_and_keeps_missing_future_unknown() {
+    let mut state = fixture();
+    state.players.get_mut("starter").unwrap().bye_week = Some(5);
+    state.rosters[0].slot = Some("rb".into());
+    for (id, points) in [("starter", 20.), ("cover", 12.), ("depth", 5.)] {
+        state
+            .evidence
+            .push(evidence(id, 4, EvidenceKind::Projection, points, 1));
+        if id != "starter" {
+            state
+                .evidence
+                .push(evidence(id, 5, EvidenceKind::Projection, points, 1));
+        }
+    }
+    let report = inseason::decisions(&state, "a", &query()).unwrap();
+    let cover = row(&report, "cover");
+    let now = &cover.weekly_contributions[0];
+    assert_eq!(now.projected, Some(12.));
+    assert_eq!(now.starts, Some(false));
+    assert_eq!(now.contribution, Some(0.));
+    let bye = &cover.weekly_contributions[1];
+    assert_eq!(bye.week, 5);
+    assert_eq!(bye.starts, Some(true));
+    assert_eq!(bye.contribution, Some(7.));
+    assert_eq!(bye.bye_cover_for, vec!["starter"]);
+    assert_eq!(cover.weekly_contributions[2].starts, None);
+    assert_eq!(cover.weekly_contributions[2].contribution, None);
+    assert_eq!(row(&report, "starter").recorded_slot.as_deref(), Some("rb"));
 }
